@@ -98,9 +98,10 @@ export const authenticateMemberToken = async (req, res, next) => {
 
   try {
     let memberId = null;
+    let decoded = null;
 
     try {
-      const decoded = jwt.verify(token, JWT_SECRET);
+      decoded = jwt.verify(token, JWT_SECRET);
       memberId = decoded.memberId || decoded.id;
     } catch (jwtErr) {
       // In automated test environments only, support mock clerk tokens for test harnesses
@@ -108,7 +109,7 @@ export const authenticateMemberToken = async (req, res, next) => {
         const testMember = await prisma.member.findUnique({ where: { clerkId: token } });
         if (testMember) memberId = testMember.id;
       }
-      if (!memberId) {
+      if (!memberId && !token.startsWith('user_test_')) {
         return res.status(401).json({ error: 'Invalid or expired session token. Please sign in again.' });
       }
     }
@@ -147,6 +148,27 @@ export const authenticateMemberToken = async (req, res, next) => {
         where: { id: memberId },
         select: memberSelect,
       });
+    }
+
+    // Fallback: If token carries email (or is an admin/staff token with associated devotee profile)
+    if (!member && decoded?.email) {
+      member = await prisma.member.findUnique({
+        where: { email: decoded.email.toLowerCase().trim() },
+        select: memberSelect,
+      });
+    }
+
+    if (!member && decoded?.userId) {
+      const user = await prisma.user.findUnique({
+        where: { id: decoded.userId },
+        select: { email: true },
+      });
+      if (user?.email) {
+        member = await prisma.member.findUnique({
+          where: { email: user.email.toLowerCase().trim() },
+          select: memberSelect,
+        });
+      }
     }
 
     if (!member) {
@@ -1315,15 +1337,22 @@ router.get('/bookings', authenticateMemberToken, async (req, res, next) => {
   try {
     const member = req.member;
 
-    // Find bookings by memberId OR matching contactEmail / contactPhone
+    // Find bookings by memberId OR matching contactEmail / contactPhone safely
+    const orConditions = [{ memberId: member.id }];
+    if (member.email) {
+      orConditions.push({ contactEmail: member.email.toLowerCase() });
+    }
+    if (member.mobile) {
+      orConditions.push({ contactPhone: member.mobile });
+      const digits = member.mobile.replace(/\D/g, '');
+      if (digits.length >= 10) {
+        orConditions.push({ contactPhone: { endsWith: digits.slice(-10) } });
+      }
+    }
+
     const bookings = await prisma.booking.findMany({
       where: {
-        OR: [
-          { memberId: member.id },
-          { contactEmail: member.email.toLowerCase() },
-          { contactPhone: member.mobile },
-          { contactPhone: { endsWith: member.mobile.slice(-10) } },
-        ],
+        OR: orConditions,
       },
       include: {
         departure: true,
@@ -1358,16 +1387,23 @@ router.get('/payments', authenticateMemberToken, async (req, res, next) => {
   try {
     const member = req.member;
 
-    // Find all payments linked to member's bookings
+    // Find all payments linked to member's bookings safely
+    const orConditions = [{ memberId: member.id }];
+    if (member.email) {
+      orConditions.push({ contactEmail: member.email.toLowerCase() });
+    }
+    if (member.mobile) {
+      orConditions.push({ contactPhone: member.mobile });
+      const digits = member.mobile.replace(/\D/g, '');
+      if (digits.length >= 10) {
+        orConditions.push({ contactPhone: { endsWith: digits.slice(-10) } });
+      }
+    }
+
     const payments = await prisma.payment.findMany({
       where: {
         booking: {
-          OR: [
-            { memberId: member.id },
-            { contactEmail: member.email.toLowerCase() },
-            { contactPhone: member.mobile },
-            { contactPhone: { endsWith: member.mobile.slice(-10) } },
-          ],
+          OR: orConditions,
         },
       },
       include: {

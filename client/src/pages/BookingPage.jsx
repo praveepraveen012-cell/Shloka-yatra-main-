@@ -9,6 +9,7 @@ import {
   CreditCard,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   ArrowLeft,
   ShieldCheck,
@@ -115,9 +116,10 @@ export default function BookingPage() {
   });
 
   // Payment Options State (Step 8)
-  const [paymentMode, setPaymentMode] = useState('ONLINE'); // 'ONLINE' | 'OFFLINE'
+  const [paymentMode, setPaymentMode] = useState('OFFLINE'); // 'ONLINE' | 'OFFLINE'
   const [paymentChoice, setPaymentChoice] = useState('DEPOSIT'); // 'DEPOSIT' | 'FIRST_INSTALLMENT' | 'FULL'
-  const [paymentMethod, setPaymentMethod] = useState('UPI'); // 'UPI' | 'CARD' | 'NETBANKING'
+  const [paymentMethod, setPaymentMethod] = useState('OFFLINE_TEST'); // 'UPI' | 'CARD' | 'NETBANKING' | 'OFFLINE_TEST'
+  const [gatewayStatus, setGatewayStatus] = useState(null);
   const [processingPayment, setProcessingPayment] = useState(false);
   const [simulatedUpiId, setSimulatedUpiId] = useState('devotee@okhdfcbank');
   const [simulatedCardNumber, setSimulatedCardNumber] = useState('4532 •••• •••• 8892');
@@ -257,11 +259,24 @@ export default function BookingPage() {
 
     async function init() {
       try {
-        const [depRes, routeRes] = await Promise.all([api.getDepartures(), api.getRoutes()]);
+        const [depRes, routeRes, gwStatus] = await Promise.all([
+          api.getDepartures(),
+          api.getRoutes(),
+          api.getPaymentGatewayStatus().catch(() => ({
+            onlinePaymentsAvailable: false,
+            unavailableNotice:
+              'Online payment is currently unavailable. The payment gateway integration has not yet been configured. Please use the available offline payment option or contact our support team.',
+          })),
+        ]);
         const deps = depRes.departures || [];
         const rts = routeRes.routes || [];
         setDepartures(deps);
         setRoutes(rts);
+        setGatewayStatus(gwStatus);
+        if (gwStatus && !gwStatus.onlinePaymentsAvailable) {
+          setPaymentMode('OFFLINE');
+          setPaymentMethod('OFFLINE_TEST');
+        }
 
         const pkgParam = searchParams.get('package');
         const routeParam = searchParams.get('routeCode') || searchParams.get('route');
@@ -430,6 +445,13 @@ export default function BookingPage() {
         paymentMethod === 'OFFLINE' ||
         paymentMode === 'OFFLINE';
 
+      if (!isOfflineSelected && gatewayStatus && !gatewayStatus.onlinePaymentsAvailable) {
+        throw new Error(
+          gatewayStatus.unavailableNotice ||
+          'Online payment is currently unavailable. The payment gateway integration has not yet been configured. Please use the available offline payment option or contact our support team.'
+        );
+      }
+
       // 1. Create Booking in database
       const payload = {
         routeId: formData.routeId,
@@ -441,6 +463,7 @@ export default function BookingPage() {
         notes: `Address: ${formData.contactAddress}, ${formData.contactCity}, ${formData.contactState} - ${formData.contactPincode}. Notes: ${formData.notes || 'None'}`,
         policyAccepted: true,
         paymentMethod: isOfflineSelected ? 'OFFLINE_TEST' : 'ONLINE',
+        memberId: currentMember?.id || undefined,
         travellers: formData.travellers,
       };
 
@@ -1680,6 +1703,32 @@ export default function BookingPage() {
                         </button>
                       </div>
 
+                      {/* Notice when online payment is selected but gateway is not configured */}
+                      {(paymentMethod !== 'OFFLINE_TEST' && paymentMethod !== 'OFFLINE') && gatewayStatus && !gatewayStatus.onlinePaymentsAvailable && (
+                        <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 text-amber-950 text-xs sm:text-sm mb-4">
+                          <div className="flex items-start gap-2.5">
+                            <AlertTriangle size={18} className="text-amber-600 shrink-0 mt-0.5" />
+                            <div>
+                              <strong className="block font-semibold mb-1 text-[#071B3A]">Online Payment Currently Unavailable</strong>
+                              <p className="text-slate-700 leading-relaxed">
+                                {gatewayStatus.unavailableNotice || 'Online payment is currently unavailable. The payment gateway integration has not yet been configured. Please use the available offline payment option or contact our support team.'}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPaymentMethod('OFFLINE_TEST');
+                                  setPaymentMode('OFFLINE');
+                                }}
+                                className="mt-2 text-xs font-bold text-[#2F6FED] hover:underline cursor-pointer flex items-center gap-1"
+                              >
+                                <span>Switch to Offline Payment (Testing Only)</span>
+                                <ArrowRight size={13} />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
                       {/* Online Rail: UPI Input */}
                       {paymentMethod === 'UPI' && (
                         <div>
@@ -1798,10 +1847,15 @@ export default function BookingPage() {
                       </button>
                       <button
                         type="submit"
-                        disabled={submitting}
+                        disabled={
+                          submitting ||
+                          (paymentMethod !== 'OFFLINE_TEST' && paymentMethod !== 'OFFLINE' && gatewayStatus && !gatewayStatus.onlinePaymentsAvailable)
+                        }
                         className={`w-full sm:flex-1 py-4 px-6 rounded-xl font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-lg min-h-[50px] cursor-pointer disabled:opacity-50 transition-all ${paymentMethod === 'OFFLINE_TEST' || paymentMethod === 'OFFLINE'
                             ? 'bg-[#101D35] hover:bg-[#1C3455] text-white border border-[#D9A441]'
-                            : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                            : (paymentMethod !== 'OFFLINE_TEST' && paymentMethod !== 'OFFLINE' && gatewayStatus && !gatewayStatus.onlinePaymentsAvailable)
+                              ? 'bg-slate-400 text-white cursor-not-allowed'
+                              : 'bg-emerald-600 hover:bg-emerald-700 text-white'
                           }`}
                       >
                         {paymentMethod === 'OFFLINE_TEST' || paymentMethod === 'OFFLINE' ? (
@@ -1814,9 +1868,11 @@ export default function BookingPage() {
                             ? (paymentMethod === 'OFFLINE_TEST' || paymentMethod === 'OFFLINE'
                               ? 'Submitting Test Booking...'
                               : 'Processing Secure Payment & Generating Voucher...')
-                            : (paymentMethod === 'OFFLINE_TEST' || paymentMethod === 'OFFLINE'
-                              ? 'Complete Test Booking'
-                              : `Authorize Payment (₹${(paymentChoice === 'DEPOSIT' ? (calculation?.depositAmount || 25000 * watchedTravellers.length) : Math.round((calculation?.baseAmount || 350000) * 0.5)).toLocaleString('en-IN')})`)}
+                            : (paymentMethod !== 'OFFLINE_TEST' && paymentMethod !== 'OFFLINE' && gatewayStatus && !gatewayStatus.onlinePaymentsAvailable)
+                              ? 'Online Payment Unavailable – Select Offline Option'
+                              : (paymentMethod === 'OFFLINE_TEST' || paymentMethod === 'OFFLINE'
+                                ? 'Complete Test Booking'
+                                : `Authorize Payment (₹${(paymentChoice === 'DEPOSIT' ? (calculation?.depositAmount || 25000 * watchedTravellers.length) : Math.round((calculation?.baseAmount || 350000) * 0.5)).toLocaleString('en-IN')})`)}
                         </span>
                       </button>
                     </div>

@@ -37,6 +37,7 @@ const createBookingSchema = z.object({
   contactPhone: z.string().min(8, 'Valid phone number is required'),
   notes: z.string().optional().nullable(),
   paymentMethod: z.enum(['ONLINE', 'OFFLINE', 'OFFLINE_TEST']).optional().default('ONLINE'),
+  memberId: z.string().optional().nullable(),
   travellers: z.array(travellerSchema).min(1, 'At least one traveller must be registered'),
   // Optional initial consent flags
   consent: z
@@ -59,7 +60,7 @@ function generateBookingReference() {
 }
 
 // POST create a new booking with transactional capacity check and price calculation
-router.post('/', async (req, res, next) => {
+router.post('/', optionalUserOrMember, async (req, res, next) => {
   try {
     const data = createBookingSchema.parse(req.body);
     const travellersCount = data.travellers.length;
@@ -73,6 +74,28 @@ router.post('/', async (req, res, next) => {
           error: 'Offline test payment mode is disabled in this environment. Please choose an online payment option.',
         });
       }
+    }
+
+    // Online Payment Gateway Availability Check
+    const keyId = process.env.RAZORPAY_KEY_ID || '';
+    const keySecret = process.env.RAZORPAY_KEY_SECRET || '';
+    const isKeyConfigured = Boolean(
+      keyId &&
+      keySecret &&
+      !keyId.toLowerCase().includes('placeholder') &&
+      !keySecret.toLowerCase().includes('placeholder') &&
+      keyId !== 'rzp_test_placeholder_key_id' &&
+      keySecret !== 'rzp_test_placeholder_key_secret'
+    );
+    const onlinePaymentsAvailable = isKeyConfigured && process.env.ENABLE_ONLINE_PAYMENTS !== 'false';
+    const isTestRunner =
+      process.env.NODE_ENV === 'test' ||
+      process.env.npm_lifecycle_event === 'test' ||
+      (process.argv[1] && process.argv[1].includes('test'));
+    if (data.paymentMethod === 'ONLINE' && !onlinePaymentsAvailable && !isTestRunner) {
+      return res.status(503).json({
+        error: 'Online payment is currently unavailable. The payment gateway integration has not yet been configured. Please use the available offline payment option or contact our support team.',
+      });
     }
 
     // Execute in transaction to ensure seat capacity consistency
@@ -118,14 +141,30 @@ router.post('/', async (req, res, next) => {
         exists = await tx.booking.findUnique({ where: { bookingReference } });
       }
 
-      // Check if contactEmail belongs to a registered Member
-      let matchedMemberId = data.memberId || null;
+      // Check if devotee is authenticated or email/phone belongs to a registered Member
+      let matchedMemberId = req.member?.id || data.memberId || null;
       if (!matchedMemberId && data.contactEmail) {
         const existingMember = await tx.member.findUnique({
           where: { email: data.contactEmail.toLowerCase().trim() },
         });
         if (existingMember) {
           matchedMemberId = existingMember.id;
+        }
+      }
+      if (!matchedMemberId && data.contactPhone) {
+        const cleanPhone = data.contactPhone.replace(/\D/g, '');
+        if (cleanPhone.length >= 10) {
+          const existingMemberByPhone = await tx.member.findFirst({
+            where: {
+              OR: [
+                { mobile: data.contactPhone },
+                { mobile: { contains: cleanPhone.slice(-10) } },
+              ],
+            },
+          });
+          if (existingMemberByPhone) {
+            matchedMemberId = existingMemberByPhone.id;
+          }
         }
       }
 

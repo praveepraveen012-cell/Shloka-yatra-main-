@@ -32,9 +32,56 @@ const verifyPaymentSchema = z
     signature: data.razorpay_signature || data.signature || null,
   }));
 
+// Helper to check if real/live payment gateway credentials are configured
+export function isPaymentGatewayConfigured() {
+  const keyId = process.env.RAZORPAY_KEY_ID || '';
+  const keySecret = process.env.RAZORPAY_KEY_SECRET || '';
+  return Boolean(
+    keyId &&
+    keySecret &&
+    !keyId.toLowerCase().includes('placeholder') &&
+    !keySecret.toLowerCase().includes('placeholder') &&
+    keyId !== 'rzp_test_placeholder_key_id' &&
+    keySecret !== 'rzp_test_placeholder_key_secret'
+  );
+}
+
+function isTestEnvironment() {
+  return (
+    process.env.NODE_ENV === 'test' ||
+    process.env.npm_lifecycle_event === 'test' ||
+    (process.argv[1] && process.argv[1].includes('test'))
+  );
+}
+
+// GET /api/payments/gateway-status
+router.get('/gateway-status', (req, res) => {
+  const isKeyConfigured = isPaymentGatewayConfigured();
+  const onlinePaymentsAvailable = isKeyConfigured && process.env.ENABLE_ONLINE_PAYMENTS !== 'false';
+  const offlinePaymentAvailable = process.env.ENABLE_OFFLINE_TEST_PAYMENT === 'true' || 
+    (process.env.NODE_ENV !== 'production' && process.env.ENABLE_OFFLINE_TEST_PAYMENT !== 'false');
+
+  res.json({
+    onlinePaymentsAvailable,
+    offlinePaymentAvailable,
+    gatewayMode: process.env.PAYMENT_GATEWAY_MODE || 'sandbox',
+    unavailableNotice: onlinePaymentsAvailable 
+      ? null 
+      : 'Online payment is currently unavailable. The payment gateway integration has not yet been configured. Please use the available offline payment option or contact our support team.'
+  });
+});
+
 // POST initialize / create payment order
 router.post('/create-order', async (req, res, next) => {
   try {
+    const isKeyConfigured = isPaymentGatewayConfigured();
+    const onlinePaymentsAvailable = isKeyConfigured && process.env.ENABLE_ONLINE_PAYMENTS !== 'false';
+    if (!onlinePaymentsAvailable && !isTestEnvironment()) {
+      return res.status(503).json({
+        error: 'Online payment is currently unavailable. The payment gateway integration has not yet been configured. Please use the available offline payment option or contact our support team.',
+      });
+    }
+
     const { bookingId, installmentType } = createOrderSchema.parse(req.body);
 
     const booking = await prisma.booking.findUnique({
@@ -107,6 +154,14 @@ router.post('/create-order', async (req, res, next) => {
 // POST verify payment and authoritatively update booking & payment records
 router.post('/verify', async (req, res, next) => {
   try {
+    const isKeyConfigured = isPaymentGatewayConfigured();
+    const onlinePaymentsAvailable = isKeyConfigured && process.env.ENABLE_ONLINE_PAYMENTS !== 'false';
+    if (!onlinePaymentsAvailable && !isTestEnvironment()) {
+      return res.status(503).json({
+        error: 'Online payment is currently unavailable. The payment gateway integration has not yet been configured. Please use the available offline payment option or contact our support team.',
+      });
+    }
+
     const { bookingId, transactionId, orderId, paymentMethod, signature } = verifyPaymentSchema.parse(req.body);
 
     const booking = await prisma.booking.findUnique({

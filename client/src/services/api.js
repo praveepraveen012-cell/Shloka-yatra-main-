@@ -17,7 +17,23 @@ export const isStaticDeploymentWithoutBackend = () => {
 async function request(endpoint, options = {}) {
   const adminToken = localStorage.getItem('shlloka_admin_token');
   const memberToken = localStorage.getItem('shlloka_member_token');
-  const token = adminToken || memberToken;
+
+  // Intelligently select authentication token based on endpoint context:
+  // - Member endpoints (/membership/*, /documents/my-documents) MUST prioritize memberToken
+  // - Admin endpoints (/admin/*, /auth/admin/*) MUST prioritize adminToken
+  // - Other endpoints: prioritize adminToken if currently in Admin Portal (/admin), otherwise prioritize memberToken
+  let token = null;
+  const isAdminEndpoint = endpoint.startsWith('/admin') || endpoint.startsWith('/auth/admin');
+  const isMemberEndpoint = endpoint.startsWith('/membership') || endpoint.includes('my-documents');
+
+  if (isAdminEndpoint) {
+    token = adminToken;
+  } else if (isMemberEndpoint) {
+    token = memberToken;
+  } else {
+    const isCurrentAdminPath = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
+    token = isCurrentAdminPath ? adminToken : memberToken;
+  }
 
   const headers = {
     'Content-Type': 'application/json',
@@ -283,6 +299,7 @@ export const api = {
   uploadDocument: (bookingId, payload) => request(`/bookings/${bookingId}/documents`, { method: 'POST', body: JSON.stringify(payload) }),
   cancelBookingRequest: (bookingId, payload) => request(`/bookings/${bookingId}/cancel-request`, { method: 'POST', body: JSON.stringify(payload) }),
 
+  getPaymentGatewayStatus: () => request('/payments/gateway-status'),
   createPaymentOrder: (payload) => request('/payments/create-order', { method: 'POST', body: JSON.stringify(payload) }),
   verifyPayment: (payload) => request('/payments/verify', { method: 'POST', body: JSON.stringify(payload) }),
 
