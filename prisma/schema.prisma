@@ -340,9 +340,11 @@ model Member {
   marketingConsent    Boolean     @default(false)
   isVerified          Boolean     @default(false)
   verifiedAt          DateTime?
-  status              String      @default("ACTIVE") // ACTIVE, PENDING, SUSPENDED
+  status              String      @default("ACTIVE") // ACTIVE, PENDING, SUSPENDED, DELETED
   internalNotes       String?
   lastLoginAt         DateTime?
+  deletedAt           DateTime?
+  deletionReason      String?
   createdAt           DateTime    @default(now())
   updatedAt           DateTime    @updatedAt
   bookings            Booking[]

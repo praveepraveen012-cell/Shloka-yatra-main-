@@ -342,6 +342,8 @@ model Member {
   status              String      @default("ACTIVE")
   internalNotes       String?
   lastLoginAt         DateTime?
+  deletedAt           DateTime?
+  deletionReason      String?
   createdAt           DateTime    @default(now())
   updatedAt           DateTime    @updatedAt
   bookings            Booking[]

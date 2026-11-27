@@ -164,8 +164,8 @@ export default function AdminMembersPage() {
   };
 
   // Statistics
-  const totalCount = members.length;
-  const verifiedCount = members.filter((m) => m.isVerified).length;
+  const totalCount = members.filter((m) => m.status !== 'DELETED').length;
+  const verifiedCount = members.filter((m) => m.isVerified && m.status !== 'DELETED').length;
   const activeCount = members.filter((m) => m.status === 'ACTIVE').length;
   const suspendedCount = members.filter((m) => m.status === 'SUSPENDED').length;
 
@@ -223,10 +223,11 @@ export default function AdminMembersPage() {
             aria-label="Filter by Status"
             className="px-3 py-2 rounded-xl bg-white/5 border border-white/15 text-xs text-white focus:outline-none focus:border-[#D9A441]"
           >
-            <option value="ALL" className="bg-[#071B3A]">All Statuses</option>
+            <option value="ALL" className="bg-[#071B3A]">All Active Statuses</option>
             <option value="ACTIVE" className="bg-[#071B3A]">Active</option>
             <option value="PENDING" className="bg-[#071B3A]">Pending</option>
             <option value="SUSPENDED" className="bg-[#071B3A]">Suspended</option>
+            <option value="DELETED" className="bg-[#071B3A]">Deleted Accounts</option>
           </select>
 
           {/* Verification Filter */}

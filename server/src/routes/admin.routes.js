@@ -21,7 +21,9 @@ router.get('/dashboard-stats', async (req, res, next) => {
 
     // Total registered devotees: count of registered travellers
     const totalTravellers = await prisma.traveller.count();
-    const totalMembers = await prisma.member.count();
+    const totalMembers = await prisma.member.count({
+      where: { status: { not: 'DELETED' } },
+    });
 
     // Total amount collected: sum of all successful payments
     const successfulPayments = await prisma.payment.findMany({
@@ -897,6 +899,7 @@ router.get('/customers', async (req, res, next) => {
         orderBy: { createdAt: 'desc' },
       }),
       prisma.member.findMany({
+        where: { status: { not: 'DELETED' } },
         orderBy: { createdAt: 'desc' },
       }),
     ]);
@@ -1343,6 +1346,8 @@ router.get('/members', async (req, res, next) => {
     const where = {};
     if (status && status !== 'ALL') {
       where.status = String(status);
+    } else {
+      where.status = { not: 'DELETED' };
     }
     if (verification === 'VERIFIED') {
       where.isVerified = true;

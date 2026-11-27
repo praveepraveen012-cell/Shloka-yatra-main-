@@ -395,6 +395,8 @@ export const api = {
   getTemplateDownloadUrl: (ref) => `${API_BASE}/documents/templates/${ref}/download`,
   changeMemberPassword: (payload) =>
     request('/membership/change-password', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteMemberAccount: (payload) =>
+    request('/membership/account', { method: 'DELETE', body: JSON.stringify(payload) }),
 
   // Forgot Password via Mobile OTP
   requestForgotMobileOtp: (payload) =>

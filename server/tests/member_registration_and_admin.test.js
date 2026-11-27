@@ -434,6 +434,73 @@ describe('Advanced Member Registration, Authentication and Admin Integration Sui
     assert.strictEqual(activateRes.body.member.status, 'ACTIVE');
   });
 
+  // --------------------------------------------------------------------------
+  // TEST G: Member Account Deletion & Admin Synchronization
+  // --------------------------------------------------------------------------
+  test('Test G1: Account deletion requires valid password', async () => {
+    const wrongPassRes = await request(app)
+      .delete('/api/membership/account')
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ password: 'WrongPassword123!', reason: 'Testing' });
+
+    assert.strictEqual(wrongPassRes.status, 400);
+    assert.match(wrongPassRes.body.error, /incorrect/i);
+  });
+
+  test('Test G2: Member can successfully delete account with correct password', async () => {
+    const deleteRes = await request(app)
+      .delete('/api/membership/account')
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ password: newPassword, reason: 'Voluntary test deletion' });
+
+    assert.strictEqual(deleteRes.status, 200);
+    assert.strictEqual(deleteRes.body.success, true);
+    assert.match(deleteRes.body.message, /deleted successfully/i);
+  });
+
+  test('Test G3: Deleted member session token is rejected on authenticated routes', async () => {
+    const meRes = await request(app)
+      .get('/api/membership/me')
+      .set('Authorization', `Bearer ${memberToken}`);
+
+    assert.strictEqual(meRes.status, 403);
+    assert.match(meRes.body.error, /deleted/i);
+  });
+
+  test('Test G4: Deleted member cannot log in', async () => {
+    const loginRes = await request(app)
+      .post('/api/membership/login')
+      .send({
+        identifier: testMemberEmail,
+        password: newPassword,
+      });
+
+    // Email was anonymized and status is DELETED, so lookup fails
+    assert.strictEqual(loginRes.status, 401);
+  });
+
+  test('Test G5: Admin members list excludes deleted member by default', async () => {
+    const adminMembersRes = await request(app)
+      .get('/api/admin/members')
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    assert.strictEqual(adminMembersRes.status, 200);
+    const found = adminMembersRes.body.members.find((m) => m.id === registeredMemberId);
+    assert.strictEqual(found, undefined, 'Deleted member should NOT appear in default admin list');
+  });
+
+  test('Test G6: Admin members list includes deleted member when querying status=DELETED', async () => {
+    const adminDeletedRes = await request(app)
+      .get('/api/admin/members?status=DELETED')
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    assert.strictEqual(adminDeletedRes.status, 200);
+    const found = adminDeletedRes.body.members.find((m) => m.id === registeredMemberId);
+    assert.ok(found, 'Deleted member should appear in status=DELETED filter');
+    assert.strictEqual(found.status, 'DELETED');
+    assert.strictEqual(found.firstName, 'Deleted');
+  });
+
   after(async () => {
     try {
       await prisma.member.deleteMany({

@@ -65,8 +65,8 @@ export const authenticateUserOrMember = async (req, res, next) => {
         select: { id: true, email: true, firstName: true, lastName: true, status: true },
       });
       if (member) {
-        if (member.status === 'SUSPENDED') {
-          return res.status(403).json({ error: 'Membership account is suspended.' });
+        if (member.status === 'SUSPENDED' || member.status === 'DELETED') {
+          return res.status(403).json({ error: 'Membership account is suspended or deleted.' });
         }
         req.member = member;
         req.isAdmin = false;

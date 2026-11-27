@@ -16,6 +16,7 @@ import {
   Lock,
   RefreshCw,
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   ShieldCheck,
   Edit3,
@@ -25,6 +26,7 @@ import {
   UploadCloud,
   Stethoscope,
   ExternalLink,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../services/api';
 import RiskDeclarationModal from '../components/RiskDeclarationModal';
@@ -65,6 +67,13 @@ export default function MemberAccountPage() {
   const [passwordSaving, setPasswordSaving] = useState(false);
   const [passwordSuccess, setPasswordSuccess] = useState('');
   const [passwordError, setPasswordError] = useState('');
+
+  // Delete Account State
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   // Load Member Data
   useEffect(() => {
@@ -222,6 +231,34 @@ export default function MemberAccountPage() {
       setPasswordError(err.message || 'Failed to change password.');
     } finally {
       setPasswordSaving(false);
+    }
+  };
+
+  const handleDeleteAccount = async (e) => {
+    e.preventDefault();
+    setDeleteLoading(true);
+    setDeleteError('');
+    try {
+      await api.deleteMemberAccount({
+        password: deletePassword,
+        reason: deleteReason,
+      });
+      localStorage.removeItem('shlloka_member_token');
+      localStorage.removeItem('shlloka_member_user');
+      if (clerkLogout) {
+        try {
+          await clerkLogout();
+        } catch (err) {
+          console.warn('Clerk logout notice:', err);
+        }
+      }
+      setShowDeleteModal(false);
+      alert('Your Shloka Yatra membership account and personal details have been deleted successfully.');
+      navigate('/', { replace: true });
+    } catch (err) {
+      setDeleteError(err.message || 'Failed to delete account. Please verify your password.');
+    } finally {
+      setDeleteLoading(false);
     }
   };
 
@@ -1208,6 +1245,38 @@ export default function MemberAccountPage() {
                 </button>
               </div>
             </form>
+
+            {/* Danger Zone: Account Deletion */}
+            <div className="mt-10 pt-8 border-t border-red-200">
+              <div className="rounded-2xl border border-red-200 bg-red-50/50 p-5 sm:p-6">
+                <div className="flex items-start gap-3">
+                  <div className="p-2 rounded-xl bg-red-100 text-red-600 shrink-0">
+                    <Trash2 size={20} />
+                  </div>
+                  <div className="flex-1">
+                    <h4 className="text-base font-bold text-red-950 mb-1">
+                      Danger Zone: Delete Membership Account
+                    </h4>
+                    <p className="text-xs text-red-800 leading-relaxed mb-4">
+                      Permanently deactivate and delete your Shloka Yatra Sangha membership account. Your personal information, saved profile details, and active login sessions will be permanently purged or anonymized. Historical financial ledgers and completed audit records are retained strictly as required by applicable pilgrimage tour regulations.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDeleteModal(true);
+                        setDeleteError('');
+                        setDeletePassword('');
+                        setDeleteReason('');
+                      }}
+                      className="py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs flex items-center gap-2 transition-colors cursor-pointer shadow-sm"
+                    >
+                      <Trash2 size={14} />
+                      <span>Delete My Account</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </div>
@@ -1274,6 +1343,96 @@ export default function MemberAccountPage() {
             });
           }}
         />
+      )}
+
+      {/* 4. Delete Account Confirmation Modal */}
+      {showDeleteModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl border border-red-200">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-5">
+              <div className="flex items-center gap-2.5 text-red-600">
+                <AlertTriangle size={20} />
+                <h3 className="text-lg font-bold text-[#101D35]">Confirm Account Deletion</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDeleteModal(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed mb-4">
+              Are you sure you want to delete your registered devotee account (<strong>{member?.membershipReference}</strong>)? This action is permanent and cannot be undone.
+            </p>
+
+            <ul className="text-xs text-slate-500 space-y-1.5 list-disc pl-4 mb-5">
+              <li>All personal contact information will be deleted or anonymized.</li>
+              <li>Any unconfirmed or pending pilgrimage bookings will be cancelled.</li>
+              <li>You will be signed out immediately and lose access to member benefits.</li>
+            </ul>
+
+            {deleteError && (
+              <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center gap-2">
+                <AlertCircle size={15} className="shrink-0" />
+                <span>{deleteError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleDeleteAccount} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Enter Password to Confirm
+                </label>
+                <input
+                  type="password"
+                  required
+                  placeholder="Enter your current password"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-red-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Reason for Leaving (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. No longer planning 2027 pilgrimage"
+                  value={deleteReason}
+                  onChange={(e) => setDeleteReason(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-red-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowDeleteModal(false)}
+                  disabled={deleteLoading}
+                  className="py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={deleteLoading || !deletePassword}
+                  className="py-2.5 px-5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold uppercase tracking-wider flex items-center gap-2 cursor-pointer shadow-sm"
+                >
+                  {deleteLoading ? (
+                    <RefreshCw size={14} className="animate-spin text-white" />
+                  ) : (
+                    <Trash2 size={14} />
+                  )}
+                  <span>{deleteLoading ? 'Deleting...' : 'Delete My Account'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

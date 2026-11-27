@@ -157,6 +157,10 @@ export const authenticateMemberToken = async (req, res, next) => {
       return res.status(403).json({ error: 'Your membership account is suspended. Please contact our administrative desk.' });
     }
 
+    if (member.status === 'DELETED') {
+      return res.status(403).json({ error: 'This membership account has been permanently closed and deleted.' });
+    }
+
     req.member = member;
     next();
   } catch (err) {
@@ -1451,6 +1455,105 @@ router.post('/change-password', authenticateMemberToken, async (req, res, next) 
     });
 
     res.json({ success: true, message: 'Password updated successfully.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// DELETE /api/membership/account
+router.delete('/account', authenticateMemberToken, async (req, res, next) => {
+  try {
+    const memberId = req.member.id;
+    const { password, reason } = req.body || {};
+
+    const fullMember = await prisma.member.findUnique({
+      where: { id: memberId },
+    });
+
+    if (!fullMember) {
+      return res.status(404).json({ error: 'Member record not found.' });
+    }
+
+    if (fullMember.status === 'DELETED') {
+      return res.status(400).json({ error: 'This account has already been deleted.' });
+    }
+
+    // Re-authenticate using account password if member has a local password hash
+    if (fullMember.passwordHash && fullMember.passwordHash !== 'CLERK_MANAGED') {
+      if (!password) {
+        return res.status(400).json({ error: 'Current account password is required to confirm deletion.' });
+      }
+      const isMatch = await bcrypt.compare(password, fullMember.passwordHash);
+      if (!isMatch) {
+        return res.status(400).json({ error: 'Incorrect account password. Deletion cancelled for your security.' });
+      }
+    }
+
+    const deletionTimestamp = new Date();
+
+    // Cancel unconfirmed/pending bookings
+    await prisma.booking.updateMany({
+      where: {
+        memberId: memberId,
+        status: { in: ['PENDING', 'PENDING_CONFIRMATION'] },
+      },
+      data: {
+        status: 'CANCELLED',
+        cancellationReason: 'Devotee requested permanent membership closure and account deletion.',
+        cancelledAt: deletionTimestamp,
+      },
+    });
+
+    // Anonymize personal info and soft-delete member record
+    // Preserve financial and tax-audit records by retaining unique ID and reference
+    const anonymizedEmail = `deleted_${memberId.slice(0, 8)}_${Date.now()}@deleted.shlloka.test`;
+    await prisma.member.update({
+      where: { id: memberId },
+      data: {
+        status: 'DELETED',
+        deletedAt: deletionTimestamp,
+        deletionReason: reason ? String(reason).slice(0, 500) : 'Devotee requested account deletion via My Account portal',
+        firstName: 'Deleted',
+        lastName: 'Member',
+        email: anonymizedEmail,
+        mobile: null,
+        whatsapp: null,
+        avatarUrl: null,
+        dateOfBirth: null,
+        gender: null,
+        state: '',
+        city: '',
+        passwordHash: null,
+        clerkId: null,
+        internalNotes: `Account permanently closed on ${deletionTimestamp.toISOString()}. Original Devotee: ${fullMember.firstName} ${fullMember.lastName}.`,
+      },
+    });
+
+    // Invalidate and delete any active OTPs
+    await prisma.memberOtp.deleteMany({
+      where: { memberId },
+    });
+
+    // Record formal audit log
+    await prisma.auditLog.create({
+      data: {
+        userEmail: fullMember.email,
+        action: 'MEMBER_ACCOUNT_DELETED',
+        entity: 'MEMBER',
+        entityId: memberId,
+        details: JSON.stringify({
+          membershipReference: fullMember.membershipReference,
+          previousEmail: fullMember.email,
+          reason: reason || 'Devotee requested account deletion',
+          deletedAt: deletionTimestamp,
+        }),
+      },
+    });
+
+    res.json({
+      success: true,
+      message: 'Your Shloka Yatra membership account and personal details have been deleted successfully.',
+    });
   } catch (error) {
     next(error);
   }
