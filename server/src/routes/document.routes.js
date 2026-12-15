@@ -3,10 +3,9 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
-import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import prisma from '../prisma.js';
-import { JWT_SECRET } from '../config/jwt.js';
+import { verifyAppToken } from '../config/jwt.js';
 
 const router = express.Router();
 
@@ -31,7 +30,7 @@ export const authenticateUserOrMember = async (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = verifyAppToken(token);
 
     // 1. Check if Admin user
     if (decoded.userId) {
@@ -53,8 +52,8 @@ export const authenticateUserOrMember = async (req, res, next) => {
         select: { id: true, email: true, firstName: true, lastName: true, status: true },
       });
       if (member) {
-        if (member.status === 'SUSPENDED') {
-          return res.status(403).json({ error: 'Membership account is suspended.' });
+        if (['SUSPENDED', 'PENDING_DELETION', 'DELETED'].includes(member.status)) {
+          return res.status(403).json({ error: 'Membership account is suspended or deactivated.' });
         }
         req.member = member;
         req.isAdmin = false;
@@ -391,9 +390,14 @@ const riskSubmitSchema = z.object({
   travellerId: z.string().min(1, 'Participant identification is required'),
   documentRef: z.string().default('SYPL-RISK-2027'),
   version: z.string().default('Draft 1.0 – 23 November 2026'),
-  pageInitials: z
-    .array(z.string().min(1, 'Each page initial must be provided'))
-    .length(5, 'All 5 page initials are strictly required'),
+  pageInitials: z.array(z.string()).optional(),
+  pageAgreements: z
+    .record(z.boolean())
+    .refine(
+      (val) => ['1', '2', '3', '4', '5'].every((p) => val && val[p] === true),
+      { message: 'All 5 declaration pages must be independently read and agreed to.' }
+    ),
+  pageAgreedAt: z.record(z.string()).optional(),
   acknowledgements: z.object({
     ack1_extreme_altitude: z.literal(true, {
       errorMap: () => ({ message: 'You must acknowledge extreme altitude conditions up to 5,630m' }),
@@ -513,9 +517,17 @@ router.post('/risk-declaration/submit', authenticateUserOrMember, async (req, re
         version: data.version || 'Draft 1.0 – 23 November 2026',
         submissionType: data.fileData ? 'HYBRID' : 'DIGITAL_FORM',
         status: 'SUBMITTED',
-        pageInitials: JSON.stringify(data.pageInitials),
+        pageInitials: JSON.stringify({
+          pageAgreements: data.pageAgreements,
+          pageAgreedAt: data.pageAgreedAt || {},
+          pageInitials: data.pageInitials || [],
+        }),
         acknowledgements: JSON.stringify(data.acknowledgements),
         formData: JSON.stringify({
+          bookingReference: booking.bookingReference,
+          memberId: booking.memberId || req.member?.id || null,
+          pageAgreements: data.pageAgreements,
+          pageAgreedAt: data.pageAgreedAt || {},
           signerName: data.signerName,
           signerRelationship: data.signerRelationship,
           signaturePlace: data.signaturePlace,

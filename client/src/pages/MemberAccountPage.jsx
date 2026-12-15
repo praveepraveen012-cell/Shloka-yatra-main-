@@ -27,6 +27,7 @@ import {
   Stethoscope,
   ExternalLink,
   Trash2,
+  RotateCcw,
 } from 'lucide-react';
 import { api } from '../services/api';
 import RiskDeclarationModal from '../components/RiskDeclarationModal';
@@ -37,7 +38,14 @@ import { SYPL_RISK_DOCUMENT, SYPL_MEDICAL_DOCUMENT } from '../data/officialDocum
 export default function MemberAccountPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { logout: clerkLogout } = useClerkAuth();
+  const {
+    logout: clerkLogout,
+    isClerkEnabled,
+    getFreshToken,
+    isLoaded: clerkLoaded,
+    syncing: clerkSyncing,
+    user: clerkSyncedUser,
+  } = useClerkAuth();
   const [member, setMember] = useState(null);
   const [loading, setLoading] = useState(true);
   const initialTab = searchParams.get('tab') || 'overview';
@@ -71,14 +79,65 @@ export default function MemberAccountPage() {
   // Delete Account State
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deleteReason, setDeleteReason] = useState('');
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+
+  // Booking Cancellation & Refund Request State
+  const [cancelModalBooking, setCancelModalBooking] = useState(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelSubmitting, setCancelSubmitting] = useState(false);
+  const [cancelError, setCancelError] = useState(null);
+  const [cancelSuccess, setCancelSuccess] = useState(null);
+
+  const handleOpenCancelModal = (booking) => {
+    setCancelModalBooking(booking);
+    setCancelReason('');
+    setCancelError(null);
+  };
+
+  const handleCloseCancelModal = () => {
+    setCancelModalBooking(null);
+    setCancelReason('');
+    setCancelError(null);
+  };
+
+  const handleSubmitCancellation = async (e) => {
+    e.preventDefault();
+    if (!cancelModalBooking) return;
+    if (!cancelReason || cancelReason.trim().length < 5) {
+      setCancelError('Please provide a reason for cancellation (minimum 5 characters).');
+      return;
+    }
+
+    setCancelSubmitting(true);
+    setCancelError(null);
+
+    try {
+      await api.cancelBookingRequest(cancelModalBooking.id, {
+        cancellationReason: cancelReason.trim(),
+      });
+      setCancelSuccess(`Cancellation recorded and refund request submitted for booking ${cancelModalBooking.bookingReference}.`);
+      setCancelModalBooking(null);
+      // Reload bookings immediately from server
+      const updated = await api.getMemberBookings();
+      setBookings(updated.bookings || []);
+      setTimeout(() => setCancelSuccess(null), 5000);
+    } catch (err) {
+      setCancelError(err.message || 'Failed to submit cancellation request.');
+    } finally {
+      setCancelSubmitting(false);
+    }
+  };
 
   // Load Member Data
   useEffect(() => {
     const token = localStorage.getItem('shlloka_member_token');
     if (!token) {
+      if (!clerkLoaded || clerkSyncing) {
+        return;
+      }
       navigate('/login');
       return;
     }
@@ -105,31 +164,12 @@ export default function MemberAccountPage() {
         }
       })
       .catch(() => {
-        const local = localStorage.getItem('shlloka_member_user');
-        if (local) {
-          try {
-            const parsed = JSON.parse(local);
-            setMember(parsed);
-            setProfileFormData({
-              firstName: parsed.firstName || '',
-              lastName: parsed.lastName || '',
-              gender: parsed.gender || 'PREFER_NOT_TO_SAY',
-              dateOfBirth: parsed.dateOfBirth || '',
-              nationality: parsed.nationality || 'Indian',
-              country: parsed.country || 'India',
-              state: parsed.state || '',
-              city: parsed.city || '',
-              whatsapp: parsed.whatsapp || parsed.mobile || '',
-            });
-          } catch {
-            navigate('/login');
-          }
-        } else {
-          navigate('/login');
-        }
+        localStorage.removeItem('shlloka_member_token');
+        localStorage.removeItem('shlloka_member_user');
+        navigate('/login');
       })
       .finally(() => setLoading(false));
-  }, [navigate]);
+  }, [navigate, clerkLoaded, clerkSyncing, clerkSyncedUser]);
 
   // Load Tab Specific Data (Bookings, Payments, Documents)
   useEffect(() => {
@@ -239,10 +279,25 @@ export default function MemberAccountPage() {
     setDeleteLoading(true);
     setDeleteError('');
     try {
-      await api.deleteMemberAccount({
-        password: deletePassword,
-        reason: deleteReason,
-      });
+      const isLocalPasswordAccount = member?.hasLocalPassword !== false && Boolean(deletePassword || member?.hasLocalPassword);
+      let payload;
+      if (member?.hasLocalPassword) {
+        payload = {
+          password: deletePassword,
+          reason: deleteReason,
+        };
+      } else {
+        const clerkToken = isClerkEnabled && getFreshToken ? await getFreshToken() : null;
+        if (!clerkToken) {
+          throw new Error('Your social sign-in session could not be re-verified. Please sign out and sign in again.');
+        }
+        payload = {
+          clerkToken,
+          confirmText: deleteConfirmText.trim().toUpperCase(),
+          reason: deleteReason,
+        };
+      }
+      const res = await api.deleteMemberAccount(payload);
       localStorage.removeItem('shlloka_member_token');
       localStorage.removeItem('shlloka_member_user');
       if (clerkLogout) {
@@ -253,10 +308,10 @@ export default function MemberAccountPage() {
         }
       }
       setShowDeleteModal(false);
-      alert('Your Shloka Yatra membership account and personal details have been deleted successfully.');
+      alert(res.message || 'Your account deletion request has been submitted. Your account has entered a secure 35-day retention period. You have been signed out.');
       navigate('/', { replace: true });
     } catch (err) {
-      setDeleteError(err.message || 'Failed to delete account. Please verify your password.');
+      setDeleteError(err.message || 'Failed to delete account. Please verify your credentials.');
     } finally {
       setDeleteLoading(false);
     }
@@ -707,6 +762,13 @@ export default function MemberAccountPage() {
               Official records of booked 2027 Kailash Mansarovar departure batches and participant reservations.
             </p>
 
+            {cancelSuccess && (
+              <div className="mb-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
+                <CheckCircle2 size={16} />
+                <span>{cancelSuccess}</span>
+              </div>
+            )}
+
             {dataLoading ? (
               <div className="py-12 text-center text-slate-400">Loading bookings...</div>
             ) : bookings.length === 0 ? (
@@ -761,7 +823,7 @@ export default function MemberAccountPage() {
                           )}
                         </div>
                         <h4 className="text-base sm:text-lg font-bold text-[#101D35]">
-                          {b.route?.name || 'Pilgrimage Route'}
+                          {b.package?.title || b.route?.name || 'Pilgrimage Route'}
                         </h4>
                         <p className="text-xs text-slate-600 mt-0.5">
                           {b.departure?.name} • Booked on {new Date(b.createdAt).toLocaleDateString()}
@@ -801,6 +863,125 @@ export default function MemberAccountPage() {
                           ))}
                         </div>
                       </div>
+                    )}
+
+                    {/* Cancellation & Refund Status or Action */}
+                    {b.status !== 'CANCELLED' && (!b.refund || b.refund.status === 'REJECTED') ? (
+                      <div className="mt-4 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-[11px] text-slate-500">
+                          Need to change plans? You can submit a voluntary cancellation request under Yatra terms.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenCancelModal(b)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-red-200 hover:border-red-300 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold transition-all cursor-pointer shadow-xs"
+                        >
+                          <RotateCcw size={13} />
+                          <span>Cancel Booking / Request Refund</span>
+                        </button>
+                      </div>
+                    ) : (
+                      (b.refund || b.status === 'CANCELLED') && (
+                        <div className="mt-4 p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
+                            <div className="flex items-center gap-2">
+                              <RotateCcw size={15} className="text-[#101D35]" />
+                              <strong className="text-xs font-bold text-[#101D35]">
+                                Refund Request: {b.refund?.refundReference || 'In Review'}
+                              </strong>
+                            </div>
+
+                            {/* Status Badge */}
+                            {(() => {
+                              const st = b.refund?.status || 'REFUND_REQUESTED';
+                              let badgeClass = 'bg-amber-50 text-amber-800 border-amber-200';
+                              let label = 'Refund Requested';
+
+                              if (st === 'UNDER_REVIEW') {
+                                badgeClass = 'bg-blue-50 text-blue-800 border-blue-200';
+                                label = 'Under Review';
+                              } else if (st === 'APPROVED') {
+                                badgeClass = 'bg-emerald-50 text-emerald-800 border-emerald-200';
+                                label = 'Approved';
+                              } else if (st === 'REFUND_PROCESSING') {
+                                badgeClass = 'bg-indigo-50 text-indigo-800 border-indigo-200';
+                                label = 'Refund Processing';
+                              } else if (st === 'REFUND_COMPLETED' || st === 'PROCESSED') {
+                                badgeClass = 'bg-teal-50 text-teal-800 border-teal-200';
+                                label = 'Refund Completed';
+                              } else if (st === 'REJECTED') {
+                                badgeClass = 'bg-red-50 text-red-800 border-red-200';
+                                label = 'Rejected';
+                              }
+
+                              return (
+                                <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${badgeClass}`}>
+                                  <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                                  {label}
+                                </span>
+                              );
+                            })()}
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
+                            <div className="bg-white p-2.5 rounded-xl border border-slate-200">
+                              <span className="text-slate-400 block text-[10px] uppercase font-bold">Cancellation Reason</span>
+                              <span className="text-slate-700 font-medium block mt-0.5 truncate">
+                                "{b.refund?.cancellationReason || b.cancellationReason || 'Voluntary cancellation'}"
+                              </span>
+                            </div>
+
+                            <div className="bg-white p-2.5 rounded-xl border border-slate-200">
+                              <span className="text-slate-400 block text-[10px] uppercase font-bold">
+                                {b.refund?.status === 'APPROVED' || b.refund?.status === 'REFUND_COMPLETED' || b.refund?.status === 'PROCESSED' ? 'Approved Refund' : 'Proposed / Requested'}
+                              </span>
+                              <span className="text-emerald-700 font-bold block mt-0.5 text-xs">
+                                ₹{(b.refund?.netRefundAmount || b.refundAmount || 0).toLocaleString('en-IN')}
+                              </span>
+                            </div>
+
+                            <div className="bg-white p-2.5 rounded-xl border border-slate-200">
+                              <span className="text-slate-400 block text-[10px] uppercase font-bold">Submission Date</span>
+                              <span className="text-slate-700 font-medium block mt-0.5">
+                                {b.refund?.createdAt
+                                  ? new Date(b.refund.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                                  : 'Recorded'}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Admin Remarks / Reason */}
+                          {(b.refund?.adminRemarks || b.refund?.notes) && (
+                            <div className={`p-3 rounded-xl text-xs ${
+                              b.refund?.status === 'REJECTED'
+                                ? 'bg-red-50 text-red-900 border border-red-200'
+                                : 'bg-blue-50 text-blue-900 border border-blue-200'
+                            }`}>
+                              <strong className="block mb-0.5">
+                                {b.refund?.status === 'REJECTED' ? 'Administrator Rejection Reason:' : 'Administrator Notes:'}
+                              </strong>
+                              <span className="text-[11px] leading-relaxed">
+                                {b.refund?.adminRemarks || b.refund?.notes}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Disbursement info if Completed */}
+                          {(b.refund?.status === 'REFUND_COMPLETED' || b.refund?.status === 'PROCESSED') && (
+                            <div className="p-3 rounded-xl bg-teal-50 text-teal-900 border border-teal-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                              <span>
+                                Bank Disbursement Confirmed. Reference / UTR:{' '}
+                                <strong className="font-mono">{b.refund?.refundTransactionId || 'Verified'}</strong>
+                              </span>
+                              {b.refund?.completionDate && (
+                                <span className="text-teal-700 text-[10px]">
+                                  Processed on {new Date(b.refund.completionDate).toLocaleDateString()}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )
                     )}
                   </div>
                 ))}
@@ -876,9 +1057,6 @@ export default function MemberAccountPage() {
                     <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#071B3A] text-amber-300 font-mono">
                       COMPLIANCE & RISK CLEARANCE
                     </span>
-                    <span className="text-[11px] font-semibold text-slate-500">
-                      Draft 1.0 – 23 Nov 2026
-                    </span>
                   </div>
                   <h3 className="text-xl sm:text-2xl font-heading font-bold text-[#101D35]">
                     My Pilgrimage Documents
@@ -909,11 +1087,11 @@ export default function MemberAccountPage() {
                 </div>
               </div>
 
-              {/* Draft Notice Banner */}
+              {/* Compliance Notice Banner */}
               <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2.5 mb-6">
                 <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
                 <div className="leading-relaxed">
-                  <strong>Official Documents Status (Draft 1.0):</strong> The Medical Fitness Certificate (<code>SYPL-MED-2027</code>) and Risk Declaration (<code>SYPL-RISK-2027</code>) are currently in Draft 1.0 review status. Both forms must be completed per participant. Final clearance is subject to formal verification by Shloka Yatra operations.
+                  <strong>Official Documents Compliance:</strong> The Medical Fitness Certificate (<code>SYPL-MED-2027</code>) and Risk Declaration (<code>SYPL-RISK-2027</code>) must be completed per participant. Final clearance is subject to formal verification by Shloka Yatra operations.
                 </div>
               </div>
 
@@ -1258,7 +1436,7 @@ export default function MemberAccountPage() {
                       Danger Zone: Delete Membership Account
                     </h4>
                     <p className="text-xs text-red-800 leading-relaxed mb-4">
-                      Permanently deactivate and delete your Shloka Yatra Sangha membership account. Your personal information, saved profile details, and active login sessions will be permanently purged or anonymized. Historical financial ledgers and completed audit records are retained strictly as required by applicable pilgrimage tour regulations.
+                      Initiate permanent deactivation of your Shloka Yatra Sangha membership account. Upon confirmation, your account will enter a secure <strong>35-day retention period</strong> during which active sessions and sign-in are disabled. After 35 days, your personal profile data and documents will be permanently purged and anonymized.
                     </p>
                     <button
                       type="button"
@@ -1363,15 +1541,22 @@ export default function MemberAccountPage() {
               </button>
             </div>
 
-            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed mb-4">
-              Are you sure you want to delete your registered devotee account (<strong>{member?.membershipReference}</strong>)? This action is permanent and cannot be undone.
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed mb-3">
+              Are you sure you want to request deletion for your registered devotee account (<strong>{member?.membershipReference}</strong>)?
             </p>
 
-            <ul className="text-xs text-slate-500 space-y-1.5 list-disc pl-4 mb-5">
-              <li>All personal contact information will be deleted or anonymized.</li>
-              <li>Any unconfirmed or pending pilgrimage bookings will be cancelled.</li>
-              <li>You will be signed out immediately and lose access to member benefits.</li>
-            </ul>
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 mb-4 text-xs text-amber-950">
+              <span className="font-bold block mb-1.5 flex items-center gap-1.5 text-amber-800">
+                <AlertTriangle size={14} className="shrink-0" />
+                35-Day Account Deletion Retention Notice:
+              </span>
+              <ul className="space-y-1 list-disc pl-4 text-slate-600">
+                <li>Your account will enter a secure <strong>35-day retention holding period</strong> before final permanent deletion.</li>
+                <li>Your active sessions will be terminated immediately and <strong>login access will be disabled</strong>.</li>
+                <li>Any unconfirmed or pending pilgrimage bookings will be cancelled.</li>
+                <li>After 35 days, personal data and uploaded documents will be permanently purged while preserving required financial audit ledgers.</li>
+              </ul>
+            </div>
 
             {deleteError && (
               <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center gap-2">
@@ -1381,19 +1566,40 @@ export default function MemberAccountPage() {
             )}
 
             <form onSubmit={handleDeleteAccount} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                  Enter Password to Confirm
-                </label>
-                <input
-                  type="password"
-                  required
-                  placeholder="Enter your current password"
-                  value={deletePassword}
-                  onChange={(e) => setDeletePassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-red-500 focus:outline-none"
-                />
-              </div>
+              {member?.hasLocalPassword ? (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    Enter Account Password to Confirm
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    placeholder="Enter your current account password"
+                    value={deletePassword}
+                    onChange={(e) => setDeletePassword(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-red-500 focus:outline-none"
+                  />
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 leading-relaxed">
+                    <strong>Social Sign-In Verification:</strong> We never ask for your Google, Facebook, or LinkedIn password. Your active sign-in session will be re-verified automatically.
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                      Type <span className="text-red-600 font-mono">DELETE</span> to Confirm
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Type DELETE"
+                      value={deleteConfirmText}
+                      onChange={(e) => setDeleteConfirmText(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono uppercase focus:border-red-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
@@ -1419,7 +1625,12 @@ export default function MemberAccountPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={deleteLoading || !deletePassword}
+                  disabled={
+                    deleteLoading ||
+                    (member?.hasLocalPassword
+                      ? !deletePassword
+                      : deleteConfirmText.trim().toUpperCase() !== 'DELETE')
+                  }
                   className="py-2.5 px-5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold uppercase tracking-wider flex items-center gap-2 cursor-pointer shadow-sm"
                 >
                   {deleteLoading ? (
@@ -1428,6 +1639,113 @@ export default function MemberAccountPage() {
                     <Trash2 size={14} />
                   )}
                   <span>{deleteLoading ? 'Deleting...' : 'Delete My Account'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 5. Cancel Booking & Refund Request Modal */}
+      {cancelModalBooking && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-lg w-full shadow-2xl border border-slate-200">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-5">
+              <div className="flex items-center gap-2.5 text-[#101D35]">
+                <RotateCcw size={20} className="text-red-600" />
+                <h3 className="text-lg font-bold">Cancel Booking & Request Refund</h3>
+              </div>
+              <button
+                type="button"
+                onClick={handleCloseCancelModal}
+                disabled={cancelSubmitting}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Booking Summary Box */}
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 mb-4 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-500 font-medium">Booking Reference</span>
+                <span className="font-mono font-bold text-[#101D35]">{cancelModalBooking.bookingReference}</span>
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-500 font-medium">Pilgrimage Package</span>
+                <span className="font-bold text-slate-800 text-right">{cancelModalBooking.package?.name || cancelModalBooking.routeOption || 'Kailash Mansarovar Parikrama'}</span>
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-500 font-medium">Departure Batch</span>
+                <span className="text-slate-700 text-right">{cancelModalBooking.departure?.batchName || cancelModalBooking.departure?.name || '2027 Official Batch'}</span>
+              </div>
+              <div className="pt-2 border-t border-slate-200/80 flex items-center justify-between text-xs">
+                <div>
+                  <span className="text-slate-500 block">Total Amount</span>
+                  <span className="font-bold text-slate-900">₹{(cancelModalBooking.totalAmount || 0).toLocaleString('en-IN')}</span>
+                </div>
+                <div className="text-right">
+                  <span className="text-slate-500 block">Amount Paid</span>
+                  <span className="font-bold text-emerald-700">₹{(cancelModalBooking.paidAmount || 0).toLocaleString('en-IN')}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Terms notice */}
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 mb-4 text-xs text-amber-950">
+              <span className="font-bold block mb-1 text-amber-900 flex items-center gap-1.5">
+                <AlertTriangle size={14} className="shrink-0" />
+                Cancellation & Refund Guidelines
+              </span>
+              <ul className="space-y-1 list-disc pl-4 text-slate-600">
+                <li>Cancelling this booking will immediately release your reserved seat capacity back to the batch.</li>
+                <li>Your refund request will be logged and submitted to the administrative team for formal audit & review.</li>
+                <li>Refund disbursements are verified and executed according to the official Shloka Yatra cancellation policy.</li>
+              </ul>
+            </div>
+
+            {cancelError && (
+              <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center gap-2">
+                <AlertCircle size={15} className="shrink-0" />
+                <span>{cancelError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmitCancellation} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Reason for Cancellation <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  placeholder="Please describe why you are requesting cancellation and refund (minimum 5 characters)..."
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs sm:text-sm focus:border-red-500 focus:outline-none resize-none leading-relaxed"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={handleCloseCancelModal}
+                  disabled={cancelSubmitting}
+                  className="py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
+                >
+                  Keep My Booking
+                </button>
+                <button
+                  type="submit"
+                  disabled={cancelSubmitting || cancelReason.trim().length < 5}
+                  className="py-2.5 px-5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold uppercase tracking-wider flex items-center gap-2 cursor-pointer shadow-sm transition-all"
+                >
+                  {cancelSubmitting ? (
+                    <RefreshCw size={14} className="animate-spin text-white" />
+                  ) : (
+                    <RotateCcw size={14} />
+                  )}
+                  <span>{cancelSubmitting ? 'Submitting Request...' : 'Confirm Cancellation & Request Refund'}</span>
                 </button>
               </div>
             </form>

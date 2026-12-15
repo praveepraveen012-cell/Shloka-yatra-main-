@@ -4,6 +4,7 @@ import {
   DAY_BY_DAY_ITINERARIES,
   OFFICIAL_FAQS_2027,
 } from '../data/brochureData';
+import { ALL_PACKAGES } from '../data/packagesData';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
 
@@ -70,9 +71,16 @@ async function request(endpoint, options = {}) {
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    let errorMsg =
-      data.error ||
-      (data.details ? data.details.map((d) => d.message).join(', ') : null);
+    let errorMsg = null;
+    if (data.details && Array.isArray(data.details) && data.details.length > 0) {
+      errorMsg = data.details.map((d) => d.message || `${d.field}: invalid input`).join(', ');
+    } else if (data.error && data.error !== 'Validation failed') {
+      errorMsg = data.error;
+    } else if (data.message) {
+      errorMsg = data.message;
+    } else {
+      errorMsg = data.error || null;
+    }
 
     if (!errorMsg) {
       if (response.status === 405) {
@@ -92,7 +100,11 @@ async function request(endpoint, options = {}) {
         errorMsg = `Server returned status ${response.status} (${response.statusText || 'Request failed'})`;
       }
     }
-    throw new Error(errorMsg);
+    const err = new Error(errorMsg);
+    err.status = response.status;
+    err.details = data.details;
+    err.data = data;
+    throw err;
   }
 
   return data;
@@ -119,6 +131,31 @@ export const api = {
       (d) => d.id === idOrSlug || d.slug === idOrSlug || String(d.batchNumber) === String(idOrSlug)
     );
     return { departure: found || OFFICIAL_DEPARTURES_2027[0] };
+  },
+
+  getPackages: async () => {
+    try {
+      const res = await request('/packages');
+      if (res && res.packages && res.packages.length > 0) return res;
+    } catch (err) {}
+    return { packages: ALL_PACKAGES, count: ALL_PACKAGES.length };
+  },
+
+  getPackage: async (idOrSlug) => {
+    try {
+      const res = await request(`/packages/${idOrSlug}`);
+      if (res && res.package) return res;
+    } catch (err) {}
+    const clean = String(idOrSlug).toLowerCase();
+    const found = ALL_PACKAGES.find(
+      (p) =>
+        p.id.toLowerCase() === clean ||
+        p.packageId.toLowerCase() === clean ||
+        p.slug.toLowerCase() === clean ||
+        p.shortSlug.toLowerCase() === clean ||
+        clean.includes(p.shortSlug.toLowerCase())
+    );
+    return { package: found || ALL_PACKAGES[0] };
   },
 
   getRoutes: async () => {
@@ -205,8 +242,20 @@ export const api = {
 
   createBooking: async (payload) => {
     try {
-      return await request('/bookings', { method: 'POST', body: JSON.stringify(payload) });
+      const res = await request('/bookings', { method: 'POST', body: JSON.stringify(payload) });
+      if (res?.bookingAccessToken && res?.booking && typeof sessionStorage !== 'undefined') {
+        try {
+          sessionStorage.setItem(`sy_bt_${res.booking.id}`, res.bookingAccessToken);
+          if (res.booking.bookingReference) {
+            sessionStorage.setItem(`sy_bt_${res.booking.bookingReference}`, res.bookingAccessToken);
+          }
+        } catch {}
+      }
+      return res;
     } catch (err) {
+      if (!isStaticDeploymentWithoutBackend()) {
+        throw err;
+      }
       const count = payload.travellers?.length || 1;
       const pkg = OFFICIAL_PACKAGES_2027.find((p) => p.id === payload.routeId || p.code === payload.routeId) || OFFICIAL_PACKAGES_2027[0];
       const dep = OFFICIAL_DEPARTURES_2027.find((d) => d.id === payload.departureId) || OFFICIAL_DEPARTURES_2027[0];
@@ -252,7 +301,10 @@ export const api = {
 
   getBookingByReference: async (reference) => {
     try {
-      const res = await request(`/bookings/reference/${reference}`);
+      const bToken = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(`sy_bt_${reference}`) : null;
+      const res = await request(`/bookings/reference/${reference}`, {
+        headers: bToken ? { 'X-Booking-Token': bToken } : {},
+      });
       if (res && res.booking) return res;
     } catch (err) {}
 
@@ -294,14 +346,52 @@ export const api = {
     return { booking: defaultBooking };
   },
 
-  getBookingById: (id) => request(`/bookings/${id}`),
-  recordConsent: (bookingId, payload) => request(`/bookings/${bookingId}/consent`, { method: 'POST', body: JSON.stringify(payload) }),
-  uploadDocument: (bookingId, payload) => request(`/bookings/${bookingId}/documents`, { method: 'POST', body: JSON.stringify(payload) }),
-  cancelBookingRequest: (bookingId, payload) => request(`/bookings/${bookingId}/cancel-request`, { method: 'POST', body: JSON.stringify(payload) }),
+  getBookingById: (id) => {
+    const bToken = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(`sy_bt_${id}`) : null;
+    return request(`/bookings/${id}`, { headers: bToken ? { 'X-Booking-Token': bToken } : {} });
+  },
+  recordConsent: (bookingId, payload) => {
+    const bToken = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(`sy_bt_${bookingId}`) : null;
+    return request(`/bookings/${bookingId}/consent`, {
+      method: 'POST',
+      headers: bToken ? { 'X-Booking-Token': bToken } : {},
+      body: JSON.stringify(payload),
+    });
+  },
+  uploadDocument: (bookingId, payload) => {
+    const bToken = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(`sy_bt_${bookingId}`) : null;
+    return request(`/bookings/${bookingId}/documents`, {
+      method: 'POST',
+      headers: bToken ? { 'X-Booking-Token': bToken } : {},
+      body: JSON.stringify(payload),
+    });
+  },
+  cancelBookingRequest: (bookingId, payload) => {
+    const bToken = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(`sy_bt_${bookingId}`) : null;
+    return request(`/bookings/${bookingId}/cancel-request`, {
+      method: 'POST',
+      headers: bToken ? { 'X-Booking-Token': bToken } : {},
+      body: JSON.stringify(payload),
+    });
+  },
 
   getPaymentGatewayStatus: () => request('/payments/gateway-status'),
-  createPaymentOrder: (payload) => request('/payments/create-order', { method: 'POST', body: JSON.stringify(payload) }),
-  verifyPayment: (payload) => request('/payments/verify', { method: 'POST', body: JSON.stringify(payload) }),
+  createPaymentOrder: (payload) => {
+    const bToken = typeof sessionStorage !== 'undefined' && payload?.bookingId ? sessionStorage.getItem(`sy_bt_${payload.bookingId}`) : null;
+    return request('/payments/create-order', {
+      method: 'POST',
+      headers: bToken ? { 'X-Booking-Token': bToken } : {},
+      body: JSON.stringify(payload),
+    });
+  },
+  verifyPayment: (payload) => {
+    const bToken = typeof sessionStorage !== 'undefined' && payload?.bookingId ? sessionStorage.getItem(`sy_bt_${payload.bookingId}`) : null;
+    return request('/payments/verify', {
+      method: 'POST',
+      headers: bToken ? { 'X-Booking-Token': bToken } : {},
+      body: JSON.stringify(payload),
+    });
+  },
 
   submitEnquiry: async (payload) => {
     try {
@@ -382,8 +472,18 @@ export const api = {
   memberLogin: (credentials) =>
     request('/membership/login', { method: 'POST', body: JSON.stringify(credentials) }),
 
-  syncClerkMember: (payload) =>
-    request('/membership/clerk-sync', { method: 'POST', body: JSON.stringify(payload) }),
+  checkDeviceSocialAccess: (email) =>
+    request('/membership/device-access-check', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+
+  syncClerkMember: (payload, clerkToken) =>
+    request('/membership/clerk-sync', {
+      method: 'POST',
+      headers: clerkToken ? { Authorization: `Bearer ${clerkToken}` } : {},
+      body: JSON.stringify(payload),
+    }),
 
   googleAuth: (payload) =>
     request('/membership/google-auth', { method: 'POST', body: JSON.stringify(payload) }),
@@ -393,6 +493,7 @@ export const api = {
     request('/membership/profile', { method: 'PUT', body: JSON.stringify(payload) }),
   getMemberBookings: () => request('/membership/bookings'),
   getMemberPayments: () => request('/membership/payments'),
+  getMemberRefunds: () => request('/membership/refunds'),
   getMemberDocuments: () => request('/documents/my-documents'),
   getMemberMyDocuments: () => request('/documents/my-documents'),
   getDocumentTemplates: () => request('/documents/templates'),
@@ -527,10 +628,21 @@ export const api = {
     }
   },
 
-  getAdminDepartures: async () => {
+  getAdminPackages: (division = 'KAILASH') =>
+    request(`/admin/packages?division=${encodeURIComponent(division)}`),
+  createAdminPackage: (payload) =>
+    request('/admin/packages', { method: 'POST', body: JSON.stringify(payload) }),
+  updateAdminPackage: (id, payload, division = 'KAILASH') =>
+    request(`/admin/packages/${id}?division=${encodeURIComponent(division)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  getAdminDepartures: async (division = 'KAILASH') => {
     try {
-      return await request('/admin/departures');
+      return await request(`/admin/departures?division=${encodeURIComponent(division)}`);
     } catch (err) {
+      if (division !== 'KAILASH') return { departures: [] };
       return {
         departures: OFFICIAL_DEPARTURES_2027.map((d) => ({
           ...d,
@@ -541,10 +653,18 @@ export const api = {
       };
     }
   },
-  updateAdminDeparture: (id, payload) => request(`/admin/departures/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
-  getAdminBookings: async (query = '') => {
+  createAdminDeparture: (payload) =>
+    request('/admin/departures', { method: 'POST', body: JSON.stringify(payload) }),
+  updateAdminDeparture: (id, payload, division = 'KAILASH') =>
+    request(`/admin/departures/${id}?division=${encodeURIComponent(division)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  getAdminBookings: async (query = '', division = 'KAILASH') => {
     try {
-      return await request(`/admin/bookings${query ? `?${query}` : ''}`);
+      const qs = new URLSearchParams(query);
+      if (division && !qs.has('division')) qs.set('division', division);
+      return await request(`/admin/bookings?${qs.toString()}`);
     } catch (err) {
       return { bookings: [], total: 0, page: 1, limit: 15, totalPages: 1 };
     }
@@ -581,6 +701,10 @@ export const api = {
     request(`/admin/members/${id}/status`, { method: 'PUT', body: JSON.stringify(payload) }),
   addAdminMemberNote: (id, note) =>
     request(`/admin/members/${id}/notes`, { method: 'POST', body: JSON.stringify({ note }) }),
+  runAccountDeletionWorker: () =>
+    request('/admin/members/run-deletion-worker', { method: 'POST' }),
+  permanentDeleteAdminMember: (id, payload) =>
+    request(`/admin/members/${id}/permanent`, { method: 'DELETE', body: JSON.stringify(payload) }),
   getAdminDocuments: async (query = '') => {
     try {
       return await request(`/admin/documents${query ? `?${query}` : ''}`);
@@ -589,13 +713,19 @@ export const api = {
     }
   },
   verifyAdminDocument: (id, payload) => request(`/admin/documents/${id}/verify`, { method: 'PUT', body: JSON.stringify(payload) }),
-  getAdminRefunds: async () => {
+  getAdminRefunds: async (params = {}) => {
     try {
-      return await request('/admin/refunds');
+      const qs = new URLSearchParams();
+      if (params.q) qs.set('q', params.q);
+      if (params.status) qs.set('status', params.status);
+      if (params.division) qs.set('division', params.division);
+      const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+      return await request(`/admin/refunds${queryStr}`);
     } catch (err) {
       return { refunds: [] };
     }
   },
+  getAdminRefundById: (id) => request(`/admin/refunds/${id}`),
   updateAdminRefundStatus: (id, payload) => request(`/admin/refunds/${id}/status`, { method: 'PUT', body: JSON.stringify(payload) }),
   getAdminLegalDocs: async () => {
     try {
@@ -616,7 +746,15 @@ export const api = {
   deleteAdminGalleryItem: (id) => request(`/admin/gallery/${id}`, { method: 'DELETE' }),
 
   // Real Booking & Customer Operations
-  getAdminBookingDetail: (id) => request(`/admin/bookings/${id}`),
+  getAdminBookingDetail: (id, division = null) =>
+    request(`/admin/bookings/${id}${division ? `?division=${encodeURIComponent(division)}` : ''}`),
+  createAdminBooking: (payload, division = null) =>
+    request(`/admin/bookings${division ? `?division=${encodeURIComponent(division)}` : ''}`, {
+      method: 'POST',
+      body: JSON.stringify(division ? { ...payload, division } : payload),
+    }),
+  updateAdminBooking: (id, payload) => request(`/admin/bookings/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  cancelAdminBooking: (id, payload) => request(`/admin/bookings/${id}/cancel`, { method: 'POST', body: JSON.stringify(payload) }),
   addAdminBookingNote: (id, payload) => request(`/admin/bookings/${id}/notes`, { method: 'POST', body: JSON.stringify(payload) }),
   sendAdminWhatsAppMessage: (id, payload) => request(`/admin/bookings/${id}/whatsapp`, { method: 'POST', body: JSON.stringify(payload) }),
   getAdminWhatsAppMessages: async () => {
@@ -626,14 +764,20 @@ export const api = {
       return { messages: [] };
     }
   },
-  getAdminPayments: async (query = '') => {
+  getAdminPayments: async (query = '', division = 'KAILASH') => {
     try {
-      return await request(`/admin/payments${query ? `?${query}` : ''}`);
+      const qs = new URLSearchParams(query);
+      if (division && !qs.has('division')) qs.set('division', division);
+      return await request(`/admin/payments?${qs.toString()}`);
     } catch (err) {
       return { payments: [], totalCollected: 0, pendingCount: 0 };
     }
   },
-  recordAdminOfflinePayment: (payload) => request('/admin/payments/offline', { method: 'POST', body: JSON.stringify(payload) }),
+  recordAdminOfflinePayment: (payload, division = null) =>
+    request(`/admin/payments/offline${division ? `?division=${encodeURIComponent(division)}` : ''}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   verifyAdminOfflinePayment: (bookingId, payload) => request(`/admin/bookings/${bookingId}/verify-offline-payment`, { method: 'PUT', body: JSON.stringify(payload) }),
   rejectAdminOfflinePayment: (bookingId, payload) => request(`/admin/bookings/${bookingId}/reject-offline-payment`, { method: 'PUT', body: JSON.stringify(payload) }),
   getAdminCustomers: async (query = '') => {
@@ -652,7 +796,28 @@ export const api = {
   },
   updateAdminUserRole: (id, payload) => request(`/admin/users/${id}/role`, { method: 'PUT', body: JSON.stringify(payload) }),
   createAdminUser: (payload) => request('/admin/users', { method: 'POST', body: JSON.stringify(payload) }),
-  getAdminReportCsvUrl: (type = 'bookings') => `${API_BASE}/admin/reports/export/csv?type=${type}`,
+  getAdminReportCsvUrl: (type = 'bookings', division = 'KAILASH') =>
+    `${API_BASE}/admin/reports/export/csv?type=${encodeURIComponent(type)}&division=${encodeURIComponent(division)}`,
+  downloadAdminCsv: async (type = 'bookings', division = 'KAILASH', fallbackFilename = null) => {
+    const token = localStorage.getItem('shlloka_admin_token');
+    const url = `${API_BASE}/admin/reports/export/csv?type=${encodeURIComponent(type)}&division=${encodeURIComponent(division)}`;
+    const res = await fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      throw new Error(`Export failed with status ${res.status}`);
+    }
+    const blob = await res.blob();
+    const downloadUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    const divSlug = division.toLowerCase().replace('_', '-');
+    link.setAttribute('download', fallbackFilename || `shloka-${divSlug}-${type}-${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(downloadUrl);
+  },
 };
 
 export default api;

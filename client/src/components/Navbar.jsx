@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
+import { useClerkAuth } from '../context/ClerkAuthProvider';
 import {
   Menu,
   X,
@@ -22,6 +23,7 @@ export default function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [member, setMember] = useState(null);
   const { language, setLanguage, t } = useLanguage();
+  const { user: clerkSyncedUser, logout: clerkLogout } = useClerkAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -43,24 +45,35 @@ export default function Navbar() {
       } catch (e) {
         setMember(null);
       }
+    } else if (token && clerkSyncedUser) {
+      setMember(clerkSyncedUser);
     } else {
       setMember(null);
     }
-  }, [location.pathname]);
+  }, [location.pathname, clerkSyncedUser]);
 
   useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     localStorage.removeItem('shlloka_member_token');
     localStorage.removeItem('shlloka_member_user');
     setMember(null);
+    if (clerkLogout) {
+      try {
+        await clerkLogout();
+        return;
+      } catch {
+        // Fallback navigate
+      }
+    }
     navigate('/');
   };
 
   const navLinks = [
     { name: t('nav.home', 'Home'), path: '/' },
+    { name: language === 'HI' ? 'तीर्थ पैकेज' : 'Packages', path: '/packages' },
     { name: t('nav.kailashMansarovar', 'Kailash Mansarovar'), path: '/kailash-mansarovar' },
     { name: t('nav.travelRoutes', 'Travel Routes'), path: '/routes' },
     { name: t('nav.journeyExperience', 'Journey Experience'), path: '/itinerary' },
@@ -203,14 +216,14 @@ export default function Navbar() {
           </Link>
 
           {/* Center: Desktop Navigation Links */}
-          <div className="hidden lg:flex items-center gap-1 xl:gap-2">
+          <div className="hidden xl:flex items-center gap-0.5 2xl:gap-1.5 shrink-0">
             {navLinks.map((link) => {
               const isActive = location.pathname === link.path;
               return (
                 <Link
                   key={link.path}
                   to={link.path}
-                  className={`px-3.5 py-2 rounded-md text-[15px] font-medium font-sans transition-all ${
+                  className={`px-2.5 2xl:px-3.5 py-2 rounded-md text-[13.5px] 2xl:text-[15px] font-medium font-sans whitespace-nowrap transition-all ${
                     isScrolled
                       ? isActive
                         ? 'text-[#101D35] font-semibold bg-slate-100'
@@ -227,10 +240,10 @@ export default function Navbar() {
           </div>
 
           {/* Right: Actions (Become Member & Book Now) */}
-          <div className="hidden lg:flex items-center gap-3 font-sans">
+          <div className="hidden xl:flex items-center gap-2.5 2xl:gap-3 font-sans shrink-0">
             <Link
               to="/membership/register"
-              className={`text-sm font-semibold px-4 py-2 rounded-lg border transition-all ${
+              className={`text-[13px] 2xl:text-sm font-semibold px-3.5 2xl:px-4 py-2 rounded-lg border whitespace-nowrap inline-flex items-center justify-center transition-all ${
                 isScrolled
                   ? 'border-slate-300 text-slate-700 hover:border-[#101D35] hover:text-[#101D35]'
                   : 'border-white/30 text-white hover:border-[#D9A441] hover:text-[#D9A441]'
@@ -241,7 +254,7 @@ export default function Navbar() {
 
             <Link
               to="/book"
-              className="bg-[#D9A441] hover:bg-[#C89432] text-[#101D35] font-bold text-sm uppercase tracking-wider px-5 py-2.5 rounded-lg shadow-sm hover:shadow transition-all transform hover:-translate-y-0.5 active:translate-y-0"
+              className="bg-[#D9A441] hover:bg-[#C89432] text-[#101D35] font-bold text-[13px] 2xl:text-sm uppercase tracking-wider px-4 2xl:px-5 py-2.5 rounded-lg shadow-sm hover:shadow whitespace-nowrap inline-flex items-center justify-center transition-all transform hover:-translate-y-0.5 active:translate-y-0"
             >
               {t('common.bookNow', 'Book Now 2027')}
             </Link>
@@ -251,7 +264,7 @@ export default function Navbar() {
           <button
             type="button"
             onClick={() => setMobileOpen(!mobileOpen)}
-            className={`p-2 rounded-lg lg:hidden transition-colors shrink-0 ml-auto flex items-center justify-center min-w-[44px] min-h-[44px] ${
+            className={`p-2 rounded-lg xl:hidden transition-colors shrink-0 ml-auto flex items-center justify-center min-w-[44px] min-h-[44px] ${
               isScrolled ? 'text-slate-800 hover:bg-slate-100' : 'text-white hover:bg-white/10'
             }`}
             aria-label="Toggle Navigation Menu"
@@ -263,7 +276,7 @@ export default function Navbar() {
 
         {/* Mobile Navigation Drawer */}
         {mobileOpen && (
-          <div className="lg:hidden bg-white border-b border-slate-200 px-4 sm:px-6 py-5 shadow-2xl max-h-[calc(100vh-80px)] overflow-y-auto animate-fadeIn">
+          <div className="xl:hidden bg-white border-b border-slate-200 px-4 sm:px-6 py-5 shadow-2xl max-h-[calc(100vh-80px)] overflow-y-auto animate-fadeIn">
             {/* Mobile Language Switcher Row */}
             <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
               <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">

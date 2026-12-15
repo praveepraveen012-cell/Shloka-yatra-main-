@@ -109,8 +109,8 @@ describe('Temporary Offline Test Payment Mode & Booking Workflow (Tests 1 - 6)',
     assert.ok(res.body.booking, 'Response must return created booking object');
     createdTestBooking = res.body.booking;
 
-    // Verify booking reference adheres to SHY-2027-XXXXXX format
-    assert.match(createdTestBooking.bookingReference, /^SHY-2027-\d{6}$/);
+    // Verify booking reference adheres to SY2027<Option><Batch><Seq3> format
+    assert.match(createdTestBooking.bookingReference, /^SY2027\d{5,}$/);
     assert.equal(createdTestBooking.status, 'PENDING_CONFIRMATION');
     assert.equal(createdTestBooking.paymentStatus, 'PENDING_VERIFICATION');
     assert.equal(createdTestBooking.paymentMethod, 'OFFLINE_TEST');
@@ -268,6 +268,8 @@ describe('Temporary Offline Test Payment Mode & Booking Workflow (Tests 1 - 6)',
 
     assert.equal(onlineBookingRes.status, 201);
     const onlineBooking = onlineBookingRes.body.booking;
+    const bookingAccessToken = onlineBookingRes.body.bookingAccessToken;
+    assert.ok(bookingAccessToken);
     assert.equal(onlineBooking.status, 'PENDING');
     assert.equal(onlineBooking.paymentStatus, 'UNPAID');
     assert.equal(onlineBooking.paymentMethod, 'ONLINE');
@@ -275,6 +277,7 @@ describe('Temporary Offline Test Payment Mode & Booking Workflow (Tests 1 - 6)',
     // 2. Create online payment order
     const orderRes = await request(app)
       .post('/api/payments/create-order')
+      .set('X-Booking-Token', bookingAccessToken)
       .send({
         bookingId: onlineBooking.id,
         installmentType: 'REGISTRATION',
@@ -286,11 +289,12 @@ describe('Temporary Offline Test Payment Mode & Booking Workflow (Tests 1 - 6)',
     // 3. Verify online payment
     const verifyRes = await request(app)
       .post('/api/payments/verify')
+      .set('X-Booking-Token', bookingAccessToken)
       .send({
         bookingId: onlineBooking.id,
-        transactionId: `TXN-SANDBOX-${Date.now()}`,
-        paymentMethod: 'UPI',
-        signature: 'simulated_sig',
+        orderId: orderRes.body.order.orderId,
+        transactionId: orderRes.body.order.orderId,
+        paymentMethod: 'MOCK_TEST_GATEWAY',
       });
     assert.equal(verifyRes.status, 200);
     assert.equal(verifyRes.body.payment.status, 'SUCCESS');

@@ -1,10 +1,17 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import prisma from '../prisma.js';
 import { authenticateToken } from '../middleware/auth.js';
-import { JWT_SECRET, JWT_EXPIRES_IN } from '../config/jwt.js';
+import { signAppToken, JWT_EXPIRES_IN } from '../config/jwt.js';
+import {
+  getSecurityLimits,
+  normalizeThrottleKey,
+  checkThrottleLock,
+  recordThrottleAttempt,
+  consumeRequestQuota,
+  resetThrottle,
+} from '../services/securityThrottle.service.js';
 
 const router = Router();
 
@@ -19,6 +26,17 @@ router.post('/login', async (req, res, next) => {
 
     const input = email.trim().toLowerCase();
     const resolvedEmail = input.includes('@') ? input : `${input}@shloka.com`;
+    const limits = getSecurityLimits();
+    const throttleKey = normalizeThrottleKey('ADMIN_LOGIN', resolvedEmail);
+
+    const lockState = await checkThrottleLock({ key: throttleKey });
+    if (lockState.locked) {
+      res.setHeader('Retry-After', lockState.retryAfterSeconds);
+      return res.status(429).json({
+        error: 'Too many failed login attempts. This account is temporarily locked. Please try again later.',
+        retryAfterSeconds: lockState.retryAfterSeconds,
+      });
+    }
 
     let user;
     try {
@@ -42,6 +60,15 @@ router.post('/login', async (req, res, next) => {
     }
 
     if (!user) {
+      await recordThrottleAttempt({
+        key: throttleKey,
+        scope: 'ADMIN_LOGIN',
+        maxAttempts: limits.loginMaxAttempts,
+        windowMs: limits.loginWindowMs,
+        lockoutMs: limits.loginLockoutMs,
+        auditEmail: resolvedEmail,
+        ip: req.ip,
+      });
       return res.status(401).json({ error: 'Invalid email or password credentials.' });
     }
 
@@ -59,14 +86,31 @@ router.post('/login', async (req, res, next) => {
     }
 
     if (!isValid) {
+      const failRes = await recordThrottleAttempt({
+        key: throttleKey,
+        scope: 'ADMIN_LOGIN',
+        maxAttempts: limits.loginMaxAttempts,
+        windowMs: limits.loginWindowMs,
+        lockoutMs: limits.loginLockoutMs,
+        auditEmail: user.email,
+        ip: req.ip,
+      });
+      if (failRes.locked) {
+        res.setHeader('Retry-After', failRes.retryAfterSeconds);
+        return res.status(429).json({
+          error: 'Too many failed login attempts. This account is temporarily locked. Please try again later.',
+          retryAfterSeconds: failRes.retryAfterSeconds,
+        });
+      }
       return res.status(401).json({ error: 'Invalid email or password credentials.' });
     }
 
+    await resetThrottle({ key: throttleKey });
+
     let token;
     try {
-      token = jwt.sign(
+      token = signAppToken(
         { userId: user.id, email: user.email, role: user.role },
-        JWT_SECRET,
         { expiresIn: JWT_EXPIRES_IN }
       );
     } catch (jwtErr) {
@@ -120,6 +164,23 @@ router.post('/forgot-password', async (req, res, next) => {
     const { email } = z.object({ email: z.string().min(1) }).parse(req.body);
     const input = email.trim().toLowerCase();
     const resolvedEmail = input.includes('@') ? input : `${input}@shloka.com`;
+    const limits = getSecurityLimits();
+    const quota = await consumeRequestQuota({
+      key: normalizeThrottleKey('ADMIN_FORGOT_PWD', resolvedEmail),
+      scope: 'FORGOT_PASSWORD',
+      maxAttempts: limits.forgotPasswordMaxRequests,
+      windowMs: limits.forgotPasswordWindowMs,
+      lockoutMs: limits.forgotPasswordLockoutMs,
+      auditEmail: resolvedEmail,
+      ip: req.ip,
+    });
+    if (!quota.allowed) {
+      res.setHeader('Retry-After', quota.retryAfterSeconds);
+      return res.status(429).json({
+        error: 'Too many password reset requests. Please try again later.',
+        retryAfterSeconds: quota.retryAfterSeconds,
+      });
+    }
 
     const user = await prisma.user.findFirst({
       where: {
@@ -132,9 +193,8 @@ router.post('/forgot-password', async (req, res, next) => {
     });
 
     if (user) {
-      const resetToken = jwt.sign(
+      const resetToken = signAppToken(
         { userId: user.id, purpose: 'PASSWORD_RESET' },
-        JWT_SECRET,
         { expiresIn: '1h' }
       );
 

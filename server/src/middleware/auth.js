@@ -1,6 +1,7 @@
-import jwt from 'jsonwebtoken';
 import prisma from '../prisma.js';
-import { JWT_SECRET } from '../config/jwt.js';
+import { verifyAppToken } from '../config/jwt.js';
+
+const BLOCKED_MEMBER_STATUSES = ['SUSPENDED', 'PENDING_DELETION', 'DELETED'];
 
 export const authenticateToken = async (req, res, next) => {
   const authHeader = req.headers['authorization'];
@@ -11,7 +12,7 @@ export const authenticateToken = async (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = verifyAppToken(token);
 
     if (!decoded || !decoded.userId) {
       return res.status(403).json({ error: 'Administrative privilege required. User session is not staff/admin.' });
@@ -43,7 +44,7 @@ export const authenticateUserOrMember = async (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = verifyAppToken(token);
 
     // 1. Check if Admin user
     if (decoded.userId) {
@@ -65,7 +66,7 @@ export const authenticateUserOrMember = async (req, res, next) => {
         select: { id: true, email: true, firstName: true, lastName: true, status: true },
       });
       if (member) {
-        if (member.status === 'SUSPENDED' || member.status === 'DELETED') {
+        if (BLOCKED_MEMBER_STATUSES.includes(member.status)) {
           return res.status(403).json({ error: 'Membership account is suspended or deleted.' });
         }
         req.member = member;
@@ -92,7 +93,7 @@ export const optionalUserOrMember = async (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = verifyAppToken(token);
     if (decoded.userId) {
       const admin = await prisma.user.findUnique({
         where: { id: decoded.userId },
@@ -109,7 +110,7 @@ export const optionalUserOrMember = async (req, res, next) => {
         where: { id: decoded.memberId },
         select: { id: true, email: true, firstName: true, lastName: true, status: true },
       });
-      if (member && member.status !== 'SUSPENDED') {
+      if (member && !BLOCKED_MEMBER_STATUSES.includes(member.status)) {
         req.member = member;
         req.isAdmin = false;
         return next();

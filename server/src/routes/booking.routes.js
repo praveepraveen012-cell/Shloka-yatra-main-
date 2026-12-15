@@ -3,6 +3,15 @@ import path from 'path';
 import { z } from 'zod';
 import prisma from '../prisma.js';
 import { optionalUserOrMember } from '../middleware/auth.js';
+import { signBookingAccessToken, verifyBookingAccessToken } from '../config/jwt.js';
+import { syncDepartureSeats } from '../services/departureSeats.service.js';
+import {
+  generateNextBookingReference,
+  resolveOptionCode,
+  resolveBatchCode,
+  withUniqueBookingRetry,
+} from '../utils/bookingReference.js';
+import { sendBookingNotificationEmails } from '../services/email.service.js';
 
 const router = Router();
 
@@ -31,6 +40,8 @@ const travellerSchema = z.object({
 const createBookingSchema = z.object({
   departureId: z.string().min(1, 'Departure batch is required'),
   routeId: z.string().min(1, 'Route is required'),
+  packageId: z.string().optional().nullable(),
+  occupancyType: z.enum(['TWIN', 'SINGLE', 'DOUBLE']).optional().default('DOUBLE'),
   passportType: z.enum(['INDIAN', 'FOREIGN']),
   contactName: z.string().min(2, 'Contact person name is required'),
   contactEmail: z.string().email('Valid email address is required'),
@@ -51,13 +62,30 @@ const createBookingSchema = z.object({
       publicityConsent: z.boolean().optional(),
     })
     .optional(),
+  // Independent per-page declaration agreement validation
+  riskDeclaration: z
+    .object({
+      documentRef: z.string().optional(),
+      version: z.string().optional(),
+      pageAgreements: z.record(z.boolean()),
+      pageAgreedAt: z.record(z.string()).optional(),
+      signedAt: z.string().optional(),
+    })
+    .optional(),
+  declarationAcceptances: z
+    .array(
+      z.object({
+        documentId: z.string().min(1),
+        documentVersion: z.string().min(1),
+        reviewed: z.boolean(),
+        reviewedAt: z.string().optional().nullable(),
+        accepted: z.boolean(),
+        acceptedAt: z.string().optional().nullable(),
+        participantId: z.string().optional().nullable(),
+      })
+    )
+    .optional(),
 });
-
-// Helper to generate unique booking reference: e.g. SHY-2027-104829
-function generateBookingReference() {
-  const randomSuffix = Math.floor(100000 + Math.random() * 900000);
-  return `SHY-2027-${randomSuffix}`;
-}
 
 // POST create a new booking with transactional capacity check and price calculation
 router.post('/', optionalUserOrMember, async (req, res, next) => {
@@ -98,8 +126,48 @@ router.post('/', optionalUserOrMember, async (req, res, next) => {
       });
     }
 
-    // Execute in transaction to ensure seat capacity consistency
-    const result = await prisma.$transaction(async (tx) => {
+    if (data.consent) {
+      const mandatoryFlags = [
+        ['termsAccepted', 'Terms & Conditions (T1–T35)'],
+        ['cancellationAccepted', 'Cancellation, Refund & Force Majeure Policy (C1–C17)'],
+        ['scheduleAccepted', 'Package Service Schedule (Annex A)'],
+        ['riskAcknowledged', 'High-Altitude Risk Acknowledgement (SYPL-RISK-2027)'],
+        ['privacyConsent', 'Privacy & Data Protection Notice (P1–P17)'],
+      ];
+      const missingConsents = mandatoryFlags
+        .filter(([key]) => data.consent[key] !== true)
+        .map(([, label]) => label);
+      if (missingConsents.length > 0) {
+        return res.status(400).json({
+          error: `All mandatory declarations must be reviewed and accepted before continuing. Missing: ${missingConsents.join(', ')}.`,
+        });
+      }
+    }
+
+    if (data.declarationAcceptances) {
+      const unreviewedOrUnaccepted = data.declarationAcceptances.filter(
+        (d) => d.reviewed !== true || d.accepted !== true
+      );
+      if (unreviewedOrUnaccepted.length > 0) {
+        return res.status(400).json({
+          error: 'Each mandatory declaration must be opened, reviewed, and explicitly accepted before booking.',
+        });
+      }
+    }
+
+    if (data.riskDeclaration) {
+      const requiredPages = ['1', '2', '3', '4', '5'];
+      const agreements = data.riskDeclaration.pageAgreements || {};
+      const missingPages = requiredPages.filter((p) => agreements[p] !== true);
+      if (missingPages.length > 0) {
+        return res.status(400).json({
+          error: `All 5 declaration pages must be independently read and agreed to before confirming your booking. Missing page(s): ${missingPages.join(', ')}.`,
+        });
+      }
+    }
+
+    // Execute in transaction with concurrency-safe retry for unique bookingReference
+    const result = await withUniqueBookingRetry(() => prisma.$transaction(async (tx) => {
       // 1. Fetch departure and verify seat availability
       const departure = await tx.departure.findUnique({
         where: { id: data.departureId },
@@ -117,8 +185,13 @@ router.post('/', optionalUserOrMember, async (req, res, next) => {
       // 2. Fetch authoritative pricing
       const pricingTier = await tx.pricingTier.findFirst({
         where: {
-          routeId: data.routeId,
-          passportType: data.passportType,
+          OR: [
+            { routeId: data.routeId, passportType: data.passportType },
+            { route: { code: data.routeId }, passportType: data.passportType },
+          ],
+        },
+        include: {
+          route: true,
         },
       });
 
@@ -126,23 +199,50 @@ router.post('/', optionalUserOrMember, async (req, res, next) => {
         throw new Error('Pricing not configured for this route and passport combination');
       }
 
+      let basePricePerPerson = pricingTier.basePrice;
+      if (pricingTier.route?.code === 'kamakhya-arunachal' && data.occupancyType === 'SINGLE') {
+        basePricePerPerson = 140000;
+      }
+
       // Calculate authoritative amounts on server
-      const baseAmount = pricingTier.basePrice * travellersCount;
+      const baseAmount = basePricePerPerson * travellersCount;
       const gstRate = data.passportType === 'INDIAN' ? pricingTier.gstPercentage / 100 : 0;
       const gstAmount = Math.round(baseAmount * gstRate);
       const supplementAmount = pricingTier.foreignAirfareSupplement * travellersCount;
       const totalAmount = baseAmount + gstAmount;
 
-      // 3. Generate unique booking reference
-      let bookingReference = generateBookingReference();
-      let exists = await tx.booking.findUnique({ where: { bookingReference } });
-      while (exists) {
-        bookingReference = generateBookingReference();
-        exists = await tx.booking.findUnique({ where: { bookingReference } });
+      const requestedPkgRef = data.packageId || departure.packageId || pricingTier.route?.packageId || null;
+      let matchedPackage = null;
+      if (requestedPkgRef) {
+        matchedPackage = await tx.package.findFirst({
+          where: {
+            OR: [
+              { id: requestedPkgRef },
+              { packageId: requestedPkgRef },
+              { slug: requestedPkgRef },
+            ],
+          },
+        });
       }
+      const resolvedPackageId = matchedPackage?.id || departure.packageId || pricingTier.route?.packageId || null;
+      const resolvedRouteId = pricingTier.route?.id || data.routeId;
 
-      // Check if devotee is authenticated or email/phone belongs to a registered Member
-      let matchedMemberId = req.member?.id || data.memberId || null;
+      // 3. Generate unique sequential booking reference: SY2027<Option><Batch><Seq3>
+      const optionCode = resolveOptionCode(pricingTier.route);
+      const batchCode = resolveBatchCode(departure);
+      const bookingReference = await generateNextBookingReference(tx, optionCode, batchCode);
+
+      // Check if devotee is authenticated or email/phone belongs to a registered Member (never trust unverified body.memberId)
+      let matchedMemberId = req.member?.id || null;
+      if (matchedMemberId) {
+        const verifiedMember = await tx.member.findUnique({
+          where: { id: matchedMemberId },
+          select: { id: true },
+        });
+        if (!verifiedMember) {
+          matchedMemberId = null;
+        }
+      }
       if (!matchedMemberId && data.contactEmail) {
         const existingMember = await tx.member.findUnique({
           where: { email: data.contactEmail.toLowerCase().trim() },
@@ -171,17 +271,26 @@ router.post('/', optionalUserOrMember, async (req, res, next) => {
       const isOffline = data.paymentMethod === 'OFFLINE' || data.paymentMethod === 'OFFLINE_TEST';
       const initialStatus = isOffline ? 'PENDING_CONFIRMATION' : 'PENDING';
       const initialPaymentStatus = isOffline ? 'PENDING_VERIFICATION' : 'UNPAID';
+      const pkgSlug = matchedPackage?.packageId || '';
+      const resolvedDivision =
+        matchedPackage?.division && matchedPackage.division !== 'KAILASH'
+          ? matchedPackage.division
+          : pkgSlug === 'dwaraka-somnath-2027' || pkgSlug === 'kamakhya-arunachal-2027'
+          ? 'NEW_YATRAS'
+          : departure.division || pricingTier.route?.division || matchedPackage?.division || 'KAILASH';
 
       // 4. Create Booking record with travellers
       const booking = await tx.booking.create({
         data: {
           bookingReference,
+          division: resolvedDivision,
           departureId: data.departureId,
-          routeId: data.routeId,
+          routeId: resolvedRouteId,
+          packageId: resolvedPackageId,
           passportType: data.passportType,
-          contactName: data.contactName,
-          contactEmail: data.contactEmail,
-          contactPhone: data.contactPhone,
+          contactName: data.contactName.trim(),
+          contactEmail: data.contactEmail.toLowerCase().trim(),
+          contactPhone: data.contactPhone.trim(),
           totalTravellers: travellersCount,
           baseAmount,
           gstAmount,
@@ -191,6 +300,7 @@ router.post('/', optionalUserOrMember, async (req, res, next) => {
           status: initialStatus,
           paymentStatus: initialPaymentStatus,
           paymentMethod: data.paymentMethod || 'ONLINE',
+          bookingSource: 'WEBSITE',
           termsAcceptedVersion: 'DRAFT-V1.0-NOV-2026',
           memberId: matchedMemberId,
           notes: data.notes || '',
@@ -245,28 +355,33 @@ router.post('/', optionalUserOrMember, async (req, res, next) => {
         },
       });
 
-      // 5. Reserve seats on departure batch
-      const updatedBooked = departure.bookedSeats + travellersCount;
-      let newStatus = departure.status;
-      if (updatedBooked >= departure.totalCapacity) {
-        newStatus = 'SOLD_OUT';
-      } else if (departure.totalCapacity - updatedBooked <= 5) {
-        newStatus = 'FAST_FILLING';
+      if (data.declarationAcceptances && data.declarationAcceptances.length > 0) {
+        await tx.auditLog.create({
+          data: {
+            userEmail: data.contactEmail.toLowerCase().trim(),
+            action: 'BOOKING_DECLARATIONS_ACCEPTED',
+            entity: 'BOOKING',
+            entityId: booking.id,
+            details: JSON.stringify({
+              memberId: matchedMemberId,
+              bookingId: booking.id,
+              bookingReference: booking.bookingReference,
+              primaryParticipantId: booking.travellers?.[0]?.id || null,
+              acceptances: data.declarationAcceptances,
+            }),
+          },
+        });
       }
 
-      await tx.departure.update({
-        where: { id: departure.id },
-        data: {
-          bookedSeats: updatedBooked,
-          status: newStatus,
-        },
-      });
+      // 5. Automatically calculate and synchronize booked seats on departure batch
+      await syncDepartureSeats(departure.id, tx);
 
       // 6. If Offline Payment, create pending verification payment transaction
       if (isOffline) {
         await tx.payment.create({
           data: {
             bookingId: booking.id,
+            division: resolvedDivision,
             transactionId: `OFFLINE-${bookingReference}`,
             paymentMethod: data.paymentMethod || 'OFFLINE_TEST',
             paymentMode: 'BANK_TRANSFER',
@@ -299,13 +414,32 @@ router.post('/', optionalUserOrMember, async (req, res, next) => {
       });
 
       return booking;
-    });
+    }));
+
+    // Trigger non-blocking transactional booking acknowledgement emails (Customer + volunteer@shloka.com)
+    await sendBookingNotificationEmails(result.id, {
+      eventType: 'BOOKING_ACKNOWLEDGEMENT',
+      eventKey: 'INITIAL',
+    }).catch(() => {});
+
+    const bookingAccessToken = signBookingAccessToken(result);
 
     res.status(201).json({
       message: 'Booking successfully created',
       booking: result,
+      bookingAccessToken,
     });
   } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    if (error.message && (
+      error.message.includes('Insufficient seats') ||
+      error.message.includes('Departure batch not found') ||
+      error.message.includes('Pricing structure not found')
+    )) {
+      return res.status(400).json({ error: error.message });
+    }
     next(error);
   }
 });
@@ -345,6 +479,28 @@ function sanitizeBookingForPublicView(booking) {
   };
 }
 
+// Authorization helper for booking endpoints (Admin, owning Member, or signed bookingAccessToken)
+function checkBookingAccess(req, booking, bodyToken = null) {
+  if (req.isAdmin) return { authorized: true };
+  if (req.member) {
+    const isOwner =
+      booking.memberId === req.member.id ||
+      booking.contactEmail.toLowerCase() === req.member.email.toLowerCase();
+    return isOwner
+      ? { authorized: true }
+      : { authorized: false, status: 403, error: 'Access denied: You cannot access another devotee\'s booking.' };
+  }
+  const token = req.headers['x-booking-token'] || bodyToken;
+  if (token && verifyBookingAccessToken(String(token), booking)) {
+    return { authorized: true };
+  }
+  return {
+    authorized: false,
+    status: 401,
+    error: 'Authentication or valid booking access token required.',
+  };
+}
+
 // GET booking by reference (for confirmation voucher & traveller portal)
 router.get('/reference/:ref', optionalUserOrMember, async (req, res, next) => {
   try {
@@ -366,13 +522,12 @@ router.get('/reference/:ref', optionalUserOrMember, async (req, res, next) => {
       return res.status(404).json({ error: 'Booking reference not found' });
     }
 
-    const isPrivileged =
-      req.isAdmin ||
-      (req.member &&
-        (booking.memberId === req.member.id ||
-          booking.contactEmail.toLowerCase() === req.member.email.toLowerCase()));
+    const access = checkBookingAccess(req, booking);
+    if (!access.authorized) {
+      return res.status(access.status).json({ error: access.error });
+    }
 
-    res.json({ booking: isPrivileged ? booking : sanitizeBookingForPublicView(booking) });
+    res.json({ booking });
   } catch (error) {
     next(error);
   }
@@ -399,24 +554,12 @@ router.get('/:id', optionalUserOrMember, async (req, res, next) => {
       return res.status(404).json({ error: 'Booking not found' });
     }
 
-    // Authorization & Ownership Verification
-    if (req.user || req.member) {
-      const isAuthorized =
-        req.isAdmin ||
-        (req.member &&
-          (booking.memberId === req.member.id ||
-            booking.contactEmail.toLowerCase() === req.member.email.toLowerCase()));
-
-      if (!isAuthorized) {
-        return res.status(403).json({
-          error: 'Access denied: You cannot view another devotee\'s booking information.',
-        });
-      }
-      return res.json({ booking });
+    const access = checkBookingAccess(req, booking);
+    if (!access.authorized) {
+      return res.status(access.status).json({ error: access.error });
     }
 
-    // For unauthenticated access (e.g. initial booking payment redirect before login), return sanitized view
-    res.json({ booking: sanitizeBookingForPublicView(booking) });
+    res.json({ booking });
   } catch (error) {
     next(error);
   }
@@ -458,7 +601,7 @@ const consentSchema = z.object({
   riskVersion: data.riskVersion,
 }));
 
-router.post('/:id/consent', async (req, res, next) => {
+router.post('/:id/consent', optionalUserOrMember, async (req, res, next) => {
   try {
     const { id } = req.params;
     const data = consentSchema.parse(req.body);
@@ -466,6 +609,11 @@ router.post('/:id/consent', async (req, res, next) => {
     const booking = await prisma.booking.findUnique({ where: { id } });
     if (!booking) {
       return res.status(404).json({ error: 'Booking not found' });
+    }
+
+    const access = checkBookingAccess(req, booking, req.body?.bookingAccessToken);
+    if (!access.authorized) {
+      return res.status(access.status).json({ error: access.error });
     }
 
     // Must accept all 5 mandatory contracts to proceed
@@ -547,16 +695,10 @@ router.post('/:id/documents', optionalUserOrMember, async (req, res, next) => {
       return res.status(404).json({ error: 'Booking not found' });
     }
 
-    // Access control check
-    if (req.user || req.member) {
-      const isOwner =
-        req.isAdmin ||
-        (req.member &&
-          (booking.memberId === req.member.id ||
-            booking.contactEmail.toLowerCase() === req.member.email.toLowerCase()));
-      if (!isOwner) {
-        return res.status(403).json({ error: 'Access denied: You cannot upload documents to another devotee\'s booking.' });
-      }
+    // Strict access control check (no unauthenticated bypass)
+    const access = checkBookingAccess(req, booking, req.body?.bookingAccessToken);
+    if (!access.authorized) {
+      return res.status(access.status).json({ error: access.error });
     }
 
     // Sanitize path against directory traversal
@@ -612,6 +754,8 @@ router.post('/:id/cancel-request', optionalUserOrMember, async (req, res, next) 
       where: { id },
       include: {
         departure: true,
+        route: true,
+        package: true,
         payments: { where: { status: 'SUCCESS' } },
       },
     });
@@ -620,31 +764,28 @@ router.post('/:id/cancel-request', optionalUserOrMember, async (req, res, next) 
       return res.status(404).json({ error: 'Booking not found' });
     }
 
-    // Access control: Ensure user owns the booking before cancellation
-    if (req.user || req.member) {
-      const isOwner =
-        req.isAdmin ||
-        (req.member &&
-          (booking.memberId === req.member.id ||
-            booking.contactEmail.toLowerCase() === req.member.email.toLowerCase()));
-      if (!isOwner) {
-        return res.status(403).json({ error: 'Access denied: You cannot cancel another devotee\'s booking.' });
-      }
-    } else if (contactEmail) {
-      if (contactEmail.toLowerCase().trim() !== booking.contactEmail.toLowerCase()) {
-        return res.status(403).json({ error: 'Verification email does not match booking contact email.' });
-      }
-    } else if (process.env.NODE_ENV === 'production') {
-      const verifyHeader = (req.headers['x-contact-email'] || '').toLowerCase().trim();
-      if (!verifyHeader || verifyHeader !== booking.contactEmail.toLowerCase()) {
-        return res.status(401).json({
-          error: 'Authentication or verified contact email required to cancel this booking.',
-        });
-      }
+    // Strict access control: Admin, owning Member, or valid bookingAccessToken across all environments
+    const access = checkBookingAccess(req, booking, req.body?.bookingAccessToken);
+    if (!access.authorized) {
+      return res.status(access.status).json({ error: access.error });
     }
 
     if (booking.status === 'CANCELLED') {
       return res.status(400).json({ error: 'Booking is already cancelled' });
+    }
+
+    // Check for existing active or pending refund request
+    const existingRefund = await prisma.refund.findFirst({
+      where: {
+        bookingId: booking.id,
+        status: { notIn: ['REJECTED'] },
+      },
+    });
+    if (existingRefund) {
+      return res.status(400).json({
+        error: `A refund request (${existingRefund.refundReference}) is already recorded with status: ${existingRefund.status.replace(/_/g, ' ')}. Duplicate requests cannot be submitted.`,
+        refund: existingRefund,
+      });
     }
 
     // Calculate calendar days before departure
@@ -653,40 +794,78 @@ router.post('/:id/cancel-request', optionalUserOrMember, async (req, res, next) 
     const diffMs = depDate.getTime() - now.getTime();
     const daysBeforeDeparture = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
 
-    // Contractual refund slabs:
-    // >= 75 days: 25% charge (75% refund)
-    // 60-74 days: 50% charge (50% refund)
-    // 30-59 days: 75% charge (25% refund)
-    // < 30 days: 100% charge (0% refund)
+    // Sum of all successful payments made towards package
+    const totalPaid = booking.payments.reduce((sum, p) => sum + p.amount, 0);
+    const packageCode = booking.route?.code || booking.package?.packageId || '';
+
     let cancellationChargeRate = 1.0;
-    if (daysBeforeDeparture >= 75) {
-      cancellationChargeRate = 0.25;
-    } else if (daysBeforeDeparture >= 60) {
-      cancellationChargeRate = 0.5;
-    } else if (daysBeforeDeparture >= 30) {
-      cancellationChargeRate = 0.75;
+    let cancellationChargeAmount = totalPaid;
+
+    if (packageCode.includes('dwaraka')) {
+      // Dwaraka & Somnath official brochure cancellation terms:
+      // 30+ days: 100% refund less ₹5,000 administrative charge
+      // 15-29 days: 50% refund
+      // < 15 days: No refund (100% charge)
+      if (daysBeforeDeparture >= 30) {
+        cancellationChargeAmount = Math.min(5000, totalPaid);
+        cancellationChargeRate = totalPaid > 0 ? cancellationChargeAmount / totalPaid : 0;
+      } else if (daysBeforeDeparture >= 15) {
+        cancellationChargeRate = 0.5;
+        cancellationChargeAmount = Math.round(totalPaid * 0.5);
+      } else {
+        cancellationChargeRate = 1.0;
+        cancellationChargeAmount = totalPaid;
+      }
+    } else if (packageCode.includes('kamakhya')) {
+      // Kamakhya & Arunachal official brochure cancellation terms:
+      // 45+ days: 100% refund less ₹10,000 administrative processing
+      // 30-44 days: 25% cancellation charge (75% refund)
+      // 15-29 days: 50% cancellation charge (50% refund)
+      // < 15 days: No refund (100% charge)
+      if (daysBeforeDeparture >= 45) {
+        cancellationChargeAmount = Math.min(10000, totalPaid);
+        cancellationChargeRate = totalPaid > 0 ? cancellationChargeAmount / totalPaid : 0;
+      } else if (daysBeforeDeparture >= 30) {
+        cancellationChargeRate = 0.25;
+        cancellationChargeAmount = Math.round(totalPaid * 0.25);
+      } else if (daysBeforeDeparture >= 15) {
+        cancellationChargeRate = 0.5;
+        cancellationChargeAmount = Math.round(totalPaid * 0.5);
+      } else {
+        cancellationChargeRate = 1.0;
+        cancellationChargeAmount = totalPaid;
+      }
     } else {
-      cancellationChargeRate = 1.0;
+      // Kailash Mansarovar Parikrama Master Contract (Clause C4):
+      // >= 75 days: 25% charge (75% refund)
+      // 60-74 days: 50% charge (50% refund)
+      // 30-59 days: 75% charge (25% refund)
+      // < 30 days: 100% charge (0% refund)
+      if (daysBeforeDeparture >= 75) {
+        cancellationChargeRate = 0.25;
+      } else if (daysBeforeDeparture >= 60) {
+        cancellationChargeRate = 0.5;
+      } else if (daysBeforeDeparture >= 30) {
+        cancellationChargeRate = 0.75;
+      } else {
+        cancellationChargeRate = 1.0;
+      }
+      const packageBasePrice = booking.baseAmount;
+      cancellationChargeAmount = Math.round(packageBasePrice * cancellationChargeRate);
     }
 
     const packageBasePrice = booking.baseAmount;
-    const cancellationChargeAmount = Math.round(packageBasePrice * cancellationChargeRate);
-
-    // Sum of all successful payments made towards package
-    const totalPaid = booking.payments.reduce((sum, p) => sum + p.amount, 0);
-
-    // Single refund formula from contract C4:
-    // Package Refund = max(0, totalPaid - cancellationChargeAmount)
-    // Note: GST collected is non-refundable per tax regulations
     const netRefundAmount = Math.max(0, totalPaid - cancellationChargeAmount);
-
     const refundReference = `REF-2027-${Math.floor(1000 + Math.random() * 9000)}`;
+    const packageTitle = booking.package?.title || booking.route?.name || 'Sacred Pilgrimage 2027';
 
     const result = await prisma.$transaction(async (tx) => {
-      // 1. Create Refund record
+      // 1. Create Refund record with initial REFUND_REQUESTED status
       const refund = await tx.refund.create({
         data: {
           bookingId: booking.id,
+          memberId: booking.memberId || (req.member ? req.member.id : null),
+          division: booking.division || 'KAILASH',
           refundReference,
           cancellationReason,
           noticeDate: now,
@@ -697,44 +876,34 @@ router.post('/:id/cancel-request', optionalUserOrMember, async (req, res, next) 
           cancellationChargeAmount,
           taxRefundAmount: 0,
           netRefundAmount,
-          status: 'PENDING',
-          notes: `Voluntary cancellation ${daysBeforeDeparture} days prior to departure. Proposed ${Math.round(
-            (1 - cancellationChargeRate) * 100
-          )}% refund slab applied. Pending finance verification.`,
+          status: 'REFUND_REQUESTED',
+          packageDetails: packageTitle,
+          originalBookingAmount: booking.totalAmount,
+          requestedRefundAmount: netRefundAmount,
+          notes: `Voluntary cancellation submitted ${daysBeforeDeparture} days prior to departure. Proposed refund: ₹${netRefundAmount.toLocaleString('en-IN')}. Awaiting administrative review.`,
         },
       });
 
-      // 2. Update Booking status
+      // 2. Update Booking status (do NOT mark paymentStatus as REFUNDED until disbursement confirmed)
       await tx.booking.update({
         where: { id: booking.id },
         data: {
           status: 'CANCELLED',
-          paymentStatus: netRefundAmount > 0 ? 'REFUNDED' : booking.paymentStatus,
+          paymentStatus: totalPaid > 0 ? 'REFUND_REQUESTED' : 'UNPAID',
           cancellationReason,
           cancelledAt: now,
           refundAmount: netRefundAmount,
         },
       });
 
-      // 3. Release seat capacity back to departure
-      const newBookedSeats = Math.max(0, booking.departure.bookedSeats - booking.totalTravellers);
-      let newDepStatus = booking.departure.status;
-      if (newBookedSeats < booking.departure.totalCapacity) {
-        newDepStatus = booking.departure.totalCapacity - newBookedSeats <= 5 ? 'FAST_FILLING' : 'AVAILABLE';
-      }
-      await tx.departure.update({
-        where: { id: booking.departure.id },
-        data: {
-          bookedSeats: newBookedSeats,
-          status: newDepStatus,
-        },
-      });
+      // 3. Release seat capacity back to departure with automatic calculation
+      await syncDepartureSeats(booking.departure.id, tx);
 
       // 4. Audit log
       await tx.auditLog.create({
         data: {
           userEmail: booking.contactEmail,
-          action: 'BOOKING_CANCELLED',
+          action: 'BOOKING_CANCELLED_REFUND_REQUESTED',
           entity: 'BOOKING',
           entityId: booking.id,
           details: JSON.stringify({
@@ -743,6 +912,7 @@ router.post('/:id/cancel-request', optionalUserOrMember, async (req, res, next) 
             cancellationChargeRate,
             netRefundAmount,
             reason: cancellationReason,
+            status: 'REFUND_REQUESTED',
           }),
           ipAddress: req.ip,
         },
@@ -751,8 +921,8 @@ router.post('/:id/cancel-request', optionalUserOrMember, async (req, res, next) 
       return refund;
     });
 
-    res.json({
-      message: 'Cancellation request recorded and refund calculation generated',
+    res.status(201).json({
+      message: 'Cancellation confirmed and refund request submitted for administrative review.',
       refund: result,
       refundCalculation: {
         refundReference: result.refundReference,

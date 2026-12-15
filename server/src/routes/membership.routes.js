@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { verifyToken, createClerkClient } from '@clerk/backend';
 import { z } from 'zod';
 import prisma from '../prisma.js';
 import {
@@ -12,9 +13,29 @@ import {
   maskMobile,
   getDevTestOtp,
 } from '../services/sms.service.js';
-import { JWT_SECRET, JWT_EXPIRES_IN } from '../config/jwt.js';
+import { signAppToken, verifyAppToken } from '../config/jwt.js';
+import {
+  getSecurityLimits,
+  normalizeThrottleKey,
+  checkThrottleLock,
+  recordThrottleAttempt,
+  consumeRequestQuota,
+  resetThrottle,
+} from '../services/securityThrottle.service.js';
 
 const router = Router();
+
+function getClerkSecretKey() {
+  const key = process.env.CLERK_SECRET_KEY || '';
+  if (!key || key.includes('placeholder')) return null;
+  return key;
+}
+
+function getClerkClient() {
+  const secretKey = getClerkSecretKey();
+  if (!secretKey) return null;
+  return createClerkClient({ secretKey });
+}
 
 // -------------------------------------------------------------
 // Validation Schemas
@@ -101,15 +122,30 @@ export const authenticateMemberToken = async (req, res, next) => {
     let decoded = null;
 
     try {
-      decoded = jwt.verify(token, JWT_SECRET);
+      decoded = verifyAppToken(token);
+      if (decoded.type !== 'MEMBER' && decoded.role === 'SUPER_ADMIN') {
+        return res.status(403).json({ error: 'Administrative tokens cannot be used on member endpoints.' });
+      }
       memberId = decoded.memberId || decoded.id;
     } catch (jwtErr) {
+      const secretKey = getClerkSecretKey();
+      if (secretKey) {
+        try {
+          const clerkPayload = await verifyToken(token, { secretKey });
+          if (clerkPayload?.sub) {
+            const clerkMember = await prisma.member.findUnique({ where: { clerkId: clerkPayload.sub } });
+            if (clerkMember) memberId = clerkMember.id;
+          }
+        } catch {
+          // Clerk token invalid or expired
+        }
+      }
       // In automated test environments only, support mock clerk tokens for test harnesses
-      if (process.env.NODE_ENV === 'test' && typeof token === 'string' && token.startsWith('user_test_')) {
+      if (!memberId && process.env.NODE_ENV === 'test' && typeof token === 'string' && token.startsWith('user_test_')) {
         const testMember = await prisma.member.findUnique({ where: { clerkId: token } });
         if (testMember) memberId = testMember.id;
       }
-      if (!memberId && !token.startsWith('user_test_')) {
+      if (!memberId) {
         return res.status(401).json({ error: 'Invalid or expired session token. Please sign in again.' });
       }
     }
@@ -136,6 +172,9 @@ export const authenticateMemberToken = async (req, res, next) => {
       preferredPackage: true,
       travellersCount: true,
       status: true,
+      deletionStatus: true,
+      deletionRequestedAt: true,
+      scheduledDeletionDate: true,
       isVerified: true,
       verifiedAt: true,
       createdAt: true,
@@ -179,6 +218,15 @@ export const authenticateMemberToken = async (req, res, next) => {
       return res.status(403).json({ error: 'Your membership account is suspended. Please contact our administrative desk.' });
     }
 
+    if (member.status === 'PENDING_DELETION') {
+      const scheduledDate = member.scheduledDeletionDate ? new Date(member.scheduledDeletionDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '35 days from request';
+      return res.status(403).json({
+        error: `This account is currently in a 35-day retention period scheduled for permanent deletion on ${scheduledDate}. Sign-in is disabled and active sessions have been terminated.`,
+        status: 'PENDING_DELETION',
+        scheduledDeletionDate: member.scheduledDeletionDate,
+      });
+    }
+
     if (member.status === 'DELETED') {
       return res.status(403).json({ error: 'This membership account has been permanently closed and deleted.' });
     }
@@ -196,9 +244,83 @@ export const authenticateMemberToken = async (req, res, next) => {
 // -------------------------------------------------------------
 router.post('/clerk-sync', async (req, res, next) => {
   try {
-    const { clerkId, email, firstName, lastName, avatarUrl, mobile } = req.body;
-    if (!clerkId || !email) {
-      return res.status(400).json({ error: 'clerkId and email are required for synchronization' });
+    const authHeader = req.headers['authorization'];
+    const bearerToken = authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+    const secretKey = getClerkSecretKey();
+
+    let clerkId = req.body.clerkId;
+    let email = req.body.email;
+    let emailVerified = req.body.emailVerified;
+    let firstName = req.body.firstName;
+    let lastName = req.body.lastName;
+    let avatarUrl = req.body.avatarUrl;
+    let mobile = req.body.mobile;
+
+    if (!secretKey) {
+      return res.status(503).json({
+        error: 'Clerk authentication is not configured on the server.',
+      });
+    }
+
+    if (!bearerToken) {
+      return res.status(401).json({ error: 'Clerk authentication token is required.' });
+    }
+    let verifiedPayload;
+    try {
+      verifiedPayload = await verifyToken(bearerToken, { secretKey });
+    } catch (verifyErr) {
+      return res.status(401).json({ error: 'Invalid or expired Clerk session token. Please sign in again.' });
+    }
+    if (!verifiedPayload?.sub) {
+      return res.status(401).json({ error: 'Invalid Clerk session claims.' });
+    }
+
+    // Authoritative Clerk user ID comes strictly from the verified JWT
+    clerkId = verifiedPayload.sub;
+
+    // Fetch authoritative user profile from Clerk Backend API (never fall back to unverified request body)
+    try {
+      const clerkClient = getClerkClient();
+      const clerkUser = await clerkClient.users.getUser(clerkId);
+      const primaryEmail =
+        clerkUser.emailAddresses?.find((e) => e.id === clerkUser.primaryEmailAddressId) ||
+        clerkUser.emailAddresses?.[0];
+      if (!primaryEmail?.emailAddress) {
+        return res.status(400).json({
+          error: 'Your social provider did not provide an email address. Please grant email permission or register with Email & Password.',
+          code: 'EMAIL_NOT_PROVIDED',
+        });
+      }
+      email = primaryEmail.emailAddress;
+      emailVerified = primaryEmail.verification?.status === 'verified';
+      firstName = clerkUser.firstName || firstName;
+      lastName = clerkUser.lastName || lastName;
+      avatarUrl = clerkUser.imageUrl || avatarUrl;
+      const primaryPhone =
+        clerkUser.phoneNumbers?.find((p) => p.id === clerkUser.primaryPhoneNumberId) ||
+        clerkUser.phoneNumbers?.[0];
+      if (primaryPhone?.phoneNumber) {
+        mobile = primaryPhone.phoneNumber;
+      }
+    } catch (clerkApiErr) {
+      return res.status(502).json({
+        error: 'Unable to verify user identity with Clerk. Please try again.',
+      });
+    }
+
+    if (!clerkId) {
+      return res.status(400).json({ error: 'clerkId is required for synchronization' });
+    }
+    if (!email) {
+      return res.status(400).json({
+        error: 'Your social provider did not provide an email address. Please grant email permission or register with Email & Password.',
+        code: 'EMAIL_NOT_PROVIDED',
+      });
+    }
+    if (emailVerified === false) {
+      return res.status(403).json({
+        error: 'Your social provider email address is not verified. Please verify your email before signing in.',
+      });
     }
 
     const normalizedEmail = email.toLowerCase().trim();
@@ -209,6 +331,19 @@ router.post('/clerk-sync', async (req, res, next) => {
       include: { bookings: true },
     });
 
+    if (member) {
+      if (member.status === 'PENDING_DELETION' || member.status === 'DELETED') {
+        return res.status(403).json({
+          error: 'This account is currently deactivated or scheduled for deletion and cannot be accessed.',
+        });
+      }
+      if (member.status === 'SUSPENDED') {
+        return res.status(403).json({
+          error: 'This membership account is suspended. Please contact our administrative desk.',
+        });
+      }
+    }
+
     // 2. If not found by clerkId, search by email to link existing account
     if (!member) {
       const existingByEmail = await prisma.member.findUnique({
@@ -217,15 +352,17 @@ router.post('/clerk-sync', async (req, res, next) => {
       });
 
       if (existingByEmail) {
-        // SECURITY CHECK: If this account already has a different clerkId assigned, prevent account hijacking
-        // Allow seamless transition if it was a simulated dev Google identity
-        const isDevId = existingByEmail.clerkId?.includes('_dev_') || clerkId.includes('_dev_') || existingByEmail.clerkId?.startsWith('google_sub_');
-        if (existingByEmail.clerkId && existingByEmail.clerkId !== clerkId && !isDevId) {
-          return res.status(409).json({
-            error: 'This email is already associated with another identity. Account link rejected for security.',
+        if (existingByEmail.status === 'PENDING_DELETION' || existingByEmail.status === 'DELETED') {
+          return res.status(403).json({
+            error: 'This account is currently deactivated or scheduled for deletion and cannot be accessed.',
           });
         }
-        // Link Clerk ID to existing member without creating duplicate account
+        if (existingByEmail.status === 'SUSPENDED') {
+          return res.status(403).json({
+            error: 'This membership account is suspended. Please contact our administrative desk.',
+          });
+        }
+        // Link Clerk identity safely to existing verified-email member without creating duplicate records
         member = await prisma.member.update({
           where: { id: existingByEmail.id },
           data: {
@@ -239,22 +376,28 @@ router.post('/clerk-sync', async (req, res, next) => {
       }
     }
 
-    // 3. If still not found, create a new member record
+    // 3. If still not found: only create a new member during registration intent, NEVER during login-only flow
     if (!member) {
+      if (req.body.intent === 'login') {
+        return res.status(404).json({
+          error: 'No existing Shloka Yatra member account was found for this social email. Please register first via Become a Member.',
+          code: 'MEMBER_NOT_REGISTERED',
+        });
+      }
       const membershipReference = await generateUniqueMembershipRef();
       member = await prisma.member.create({
         data: {
           clerkId,
           membershipReference,
           firstName: firstName || 'Devotee',
-          lastName: lastName || 'Yatri',
+          lastName: lastName || '',
           email: normalizedEmail,
           mobile: mobile || null,
           avatarUrl: avatarUrl || null,
           nationality: 'Indian',
           country: 'India',
-          state: 'Delhi',
-          city: 'New Delhi',
+          state: '',
+          city: '',
           passwordHash: 'CLERK_MANAGED',
           status: 'ACTIVE',
           isVerified: true,
@@ -282,7 +425,7 @@ router.post('/clerk-sync', async (req, res, next) => {
     }
 
     // Generate member JWT token for session persistence across application APIs
-    const token = jwt.sign(
+    const token = signAppToken(
       {
         memberId: member.id,
         clerkId: member.clerkId,
@@ -291,7 +434,6 @@ router.post('/clerk-sync', async (req, res, next) => {
         name: `${member.firstName} ${member.lastName}`,
         type: 'MEMBER',
       },
-      JWT_SECRET,
       { expiresIn: '30d' }
     );
 
@@ -309,9 +451,27 @@ router.post('/clerk-sync', async (req, res, next) => {
 // 0.1. POST /api/membership/google-auth
 // Direct Google Identity Services (GIS) & Google OAuth handler
 // -------------------------------------------------------------
-router.post('/google-auth', async (req, res, next) => {
-  try {
-    const { email, firstName, lastName, googleId, avatarUrl, mobile } = req.body;
+router.post('/google-auth', async (req, res) => {
+  return res.status(401).json({
+    error: 'Direct unverified Google authentication is disabled. Please sign in with Clerk and verify your session via /api/membership/clerk-sync.',
+  });
+});
+
+// Non-enumerating device access check for returning social members on a new browser/device
+router.post('/device-access-check', async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'Please enter a valid email address.' });
+  }
+  return res.json({
+    ok: true,
+    message:
+      'If an existing social-linked membership matches this email, you may sign in with your provider below.',
+  });
+});
+
+// Keep legacy helper block removed for security — all Google OAuth flows go through verified Clerk tokens.
+/*
     if (!email) {
       return res.status(400).json({ error: 'Email is required for Google Sign-In' });
     }
@@ -371,7 +531,7 @@ router.post('/google-auth', async (req, res, next) => {
       });
     }
 
-    const token = jwt.sign(
+    const token = signAppToken(
       {
         memberId: member.id,
         clerkId: member.clerkId,
@@ -380,7 +540,6 @@ router.post('/google-auth', async (req, res, next) => {
         name: `${member.firstName} ${member.lastName}`,
         type: 'MEMBER',
       },
-      JWT_SECRET,
       { expiresIn: '30d' }
     );
 
@@ -394,6 +553,7 @@ router.post('/google-auth', async (req, res, next) => {
     next(error);
   }
 });
+*/
 
 // -------------------------------------------------------------
 // 1. POST /api/membership/register
@@ -453,7 +613,7 @@ router.post('/register', async (req, res, next) => {
           preferredPackage: data.preferredPackage || null,
           marketingConsent: Boolean(data.marketingConsent),
           status: 'ACTIVE',
-          isVerified: Boolean(data.isMobileVerified || true),
+          isVerified: Boolean(data.isMobileVerified),
         },
       });
     } else {
@@ -480,7 +640,7 @@ router.post('/register', async (req, res, next) => {
           preferredPackage: data.preferredPackage || null,
           marketingConsent: Boolean(data.marketingConsent),
           status: 'ACTIVE',
-          isVerified: Boolean(data.isMobileVerified || true),
+          isVerified: Boolean(data.isMobileVerified),
         },
       });
     }
@@ -536,14 +696,13 @@ router.post('/register', async (req, res, next) => {
     });
 
     // Generate member JWT token for immediate access
-    const token = jwt.sign(
+    const token = signAppToken(
       {
         memberId: member.id,
         reference: member.membershipReference,
         email: member.email,
         role: 'MEMBER',
       },
-      JWT_SECRET,
       { expiresIn: '7d' }
     );
 
@@ -581,7 +740,34 @@ router.post('/verify-otp', async (req, res, next) => {
   try {
     const { mobile, otp, purpose, memberId } = verifyOtpSchema.parse(req.body);
     const fullMobile = mobile.trim();
+    const limits = getSecurityLimits();
+    const resendQuota = await consumeRequestQuota({
+      key: normalizeThrottleKey('OTP_REQUEST', fullMobile),
+      scope: 'OTP_REQUEST',
+      maxAttempts: limits.otpMaxRequests,
+      windowMs: limits.otpWindowMs,
+      lockoutMs: limits.otpLockoutMs,
+      auditEmail: maskMobile(fullMobile),
+      ip: req.ip,
+    });
+    if (!resendQuota.allowed) {
+      res.setHeader('Retry-After', resendQuota.retryAfterSeconds);
+      return res.status(429).json({
+        error: 'Too many OTP requests. Please try again later.',
+        retryAfterSeconds: resendQuota.retryAfterSeconds,
+      });
+    }
     const cleanDigits = mobile.replace(/\D/g, '').slice(-10);
+
+    const otpVerifyKey = normalizeThrottleKey('OTP_VERIFY', cleanDigits || fullMobile);
+    const otpLock = await checkThrottleLock({ key: otpVerifyKey });
+    if (otpLock.locked) {
+      res.setHeader('Retry-After', otpLock.retryAfterSeconds);
+      return res.status(429).json({
+        error: 'Too many incorrect OTP attempts. Please try again later.',
+        retryAfterSeconds: otpLock.retryAfterSeconds,
+      });
+    }
 
     // Find the latest active OTP
     const otpRecord = await prisma.memberOtp.findFirst({
@@ -629,15 +815,34 @@ router.post('/verify-otp', async (req, res, next) => {
     // Verify OTP hash
     const isValid = verifyOtp(otp, otpRecord.otpHash);
     if (!isValid) {
+      const limits = getSecurityLimits();
+      const failRes = await recordThrottleAttempt({
+        key: otpVerifyKey,
+        scope: 'OTP_VERIFY',
+        maxAttempts: limits.otpMaxFailedAttempts,
+        windowMs: limits.otpWindowMs,
+        lockoutMs: limits.otpLockoutMs,
+        auditEmail: otpRecord.email || maskMobile(fullMobile),
+        ip: req.ip,
+      });
       await prisma.memberOtp.update({
         where: { id: otpRecord.id },
         data: { attempts: { increment: 1 } },
       });
+      if (failRes.locked) {
+        res.setHeader('Retry-After', failRes.retryAfterSeconds);
+        return res.status(429).json({
+          error: 'Too many incorrect OTP attempts. Please try again later.',
+          retryAfterSeconds: failRes.retryAfterSeconds,
+        });
+      }
       const remaining = otpRecord.maxAttempts - (otpRecord.attempts + 1);
       return res.status(400).json({
         error: `Invalid OTP code. Please check and try again. (${remaining} attempts remaining)`,
       });
     }
+
+    await resetThrottle({ key: otpVerifyKey });
 
     // Mark OTP as used
     await prisma.memberOtp.update({
@@ -658,14 +863,13 @@ router.post('/verify-otp', async (req, res, next) => {
       });
 
       // Issue Auth Token
-      const token = jwt.sign(
+      const token = signAppToken(
         {
           memberId: member.id,
           reference: member.membershipReference,
           email: member.email,
           role: 'MEMBER',
         },
-        JWT_SECRET,
         { expiresIn: '7d' }
       );
 
@@ -730,6 +934,23 @@ router.post('/request-mobile-otp', async (req, res, next) => {
       countryCode: z.string().default('+91'),
     }).parse(req.body);
     const fullMobile = cleanPhone(mobile, countryCode);
+    const limits = getSecurityLimits();
+    const otpQuota = await consumeRequestQuota({
+      key: normalizeThrottleKey('OTP_REQUEST', fullMobile),
+      scope: 'OTP_REQUEST',
+      maxAttempts: limits.otpMaxRequests,
+      windowMs: limits.otpWindowMs,
+      lockoutMs: limits.otpLockoutMs,
+      auditEmail: maskMobile(fullMobile),
+      ip: req.ip,
+    });
+    if (!otpQuota.allowed) {
+      res.setHeader('Retry-After', otpQuota.retryAfterSeconds);
+      return res.status(429).json({
+        error: 'Too many OTP requests. Please try again later.',
+        retryAfterSeconds: otpQuota.retryAfterSeconds,
+      });
+    }
 
     // Cooldown check (30 seconds)
     const recentOtp = await prisma.memberOtp.findFirst({
@@ -794,6 +1015,15 @@ router.post('/verify-inline-otp', async (req, res, next) => {
     }).parse(req.body);
     const fullMobile = cleanPhone(mobile, countryCode);
     const cleanDigits = mobile.replace(/\D/g, '').slice(-10);
+    const inlineOtpKey = normalizeThrottleKey('OTP_VERIFY_INLINE', cleanDigits || fullMobile);
+    const inlineLock = await checkThrottleLock({ key: inlineOtpKey });
+    if (inlineLock.locked) {
+      res.setHeader('Retry-After', inlineLock.retryAfterSeconds);
+      return res.status(429).json({
+        error: 'Too many incorrect OTP attempts. Please try again later.',
+        retryAfterSeconds: inlineLock.retryAfterSeconds,
+      });
+    }
 
     const otpRecord = await prisma.memberOtp.findFirst({
       where: {
@@ -818,8 +1048,27 @@ router.post('/verify-inline-otp', async (req, res, next) => {
 
     const isValid = verifyOtp(otp, otpRecord.otpHash);
     if (!isValid) {
+      const limits = getSecurityLimits();
+      const failRes = await recordThrottleAttempt({
+        key: inlineOtpKey,
+        scope: 'OTP_VERIFY',
+        maxAttempts: limits.otpMaxFailedAttempts,
+        windowMs: limits.otpWindowMs,
+        lockoutMs: limits.otpLockoutMs,
+        auditEmail: maskMobile(fullMobile),
+        ip: req.ip,
+      });
+      if (failRes.locked) {
+        res.setHeader('Retry-After', failRes.retryAfterSeconds);
+        return res.status(429).json({
+          error: 'Too many incorrect OTP attempts. Please try again later.',
+          retryAfterSeconds: failRes.retryAfterSeconds,
+        });
+      }
       return res.status(400).json({ error: 'Invalid verification code. Please check and re-enter.' });
     }
+
+    await resetThrottle({ key: inlineOtpKey });
 
     await prisma.memberOtp.update({
       where: { id: otpRecord.id },
@@ -847,6 +1096,23 @@ router.post('/resend-otp', async (req, res, next) => {
     }).parse(req.body);
 
     const fullMobile = mobile.trim();
+    const limits = getSecurityLimits();
+    const resendQuota = await consumeRequestQuota({
+      key: normalizeThrottleKey('OTP_REQUEST', fullMobile),
+      scope: 'OTP_REQUEST',
+      maxAttempts: limits.otpMaxRequests,
+      windowMs: limits.otpWindowMs,
+      lockoutMs: limits.otpLockoutMs,
+      auditEmail: maskMobile(fullMobile),
+      ip: req.ip,
+    });
+    if (!resendQuota.allowed) {
+      res.setHeader('Retry-After', resendQuota.retryAfterSeconds);
+      return res.status(429).json({
+        error: 'Too many OTP requests. Please try again later.',
+        retryAfterSeconds: resendQuota.retryAfterSeconds,
+      });
+    }
 
     // Check cooldown (60 seconds)
     const recentOtp = await prisma.memberOtp.findFirst({
@@ -914,6 +1180,7 @@ router.post('/login', async (req, res, next) => {
   try {
     const { identifier, password, rememberMe } = loginSchema.parse(req.body);
     const cleanId = identifier.trim();
+    const limits = getSecurityLimits();
 
     // Check by email, mobile or membershipReference
     const member = await prisma.member.findFirst({
@@ -928,9 +1195,35 @@ router.post('/login', async (req, res, next) => {
       },
     });
 
+    const loginThrottleKey = normalizeThrottleKey('MEMBER_LOGIN', member ? member.email : cleanId);
+    const loginLock = await checkThrottleLock({ key: loginThrottleKey });
+    if (loginLock.locked) {
+      res.setHeader('Retry-After', loginLock.retryAfterSeconds);
+      return res.status(429).json({
+        error: 'Too many failed login attempts. This account is temporarily locked. Please try again later.',
+        retryAfterSeconds: loginLock.retryAfterSeconds,
+      });
+    }
+
     if (!member) {
+      await recordThrottleAttempt({
+        key: loginThrottleKey,
+        scope: 'LOGIN_ACCOUNT',
+        maxAttempts: limits.loginMaxAttempts,
+        windowMs: limits.loginWindowMs,
+        lockoutMs: limits.loginLockoutMs,
+        auditEmail: cleanId,
+        ip: req.ip,
+      });
       return res.status(401).json({
-        error: 'Invalid credentials. No member account found matching this email or mobile.',
+        error: 'There is no user registered with the email entered.',
+      });
+    }
+
+    // If account has been deleted or is pending 7-day retention deletion, treat as non-existent for login
+    if (member.status === 'DELETED' || member.status === 'PENDING_DELETION') {
+      return res.status(401).json({
+        error: 'There is no user registered with the email entered.',
       });
     }
 
@@ -940,12 +1233,46 @@ router.post('/login', async (req, res, next) => {
       });
     }
 
-    const isValid = await bcrypt.compare(password, member.passwordHash);
+    // Guard against null, non-string, or non-bcrypt password hashes (e.g. OAuth or malformed records)
+    if (!member.passwordHash || typeof member.passwordHash !== 'string' || !member.passwordHash.startsWith('$2')) {
+      return res.status(401).json({
+        error: 'There is no user registered with the email entered.',
+      });
+    }
+
+    let isValid = false;
+    try {
+      isValid = await bcrypt.compare(password, member.passwordHash);
+    } catch (bcryptErr) {
+      console.error('Bcrypt comparison guarded:', bcryptErr.message);
+      return res.status(401).json({
+        error: 'There is no user registered with the email entered.',
+      });
+    }
+
     if (!isValid) {
+      const failRes = await recordThrottleAttempt({
+        key: loginThrottleKey,
+        scope: 'LOGIN_ACCOUNT',
+        maxAttempts: limits.loginMaxAttempts,
+        windowMs: limits.loginWindowMs,
+        lockoutMs: limits.loginLockoutMs,
+        auditEmail: member.email,
+        ip: req.ip,
+      });
+      if (failRes.locked) {
+        res.setHeader('Retry-After', failRes.retryAfterSeconds);
+        return res.status(429).json({
+          error: 'Too many failed login attempts. This account is temporarily locked. Please try again later.',
+          retryAfterSeconds: failRes.retryAfterSeconds,
+        });
+      }
       return res.status(401).json({
         error: 'Incorrect password. Please verify and try again.',
       });
     }
+
+    await resetThrottle({ key: loginThrottleKey });
 
     // Mobile verification is non-mandatory while SMS API is pending
     if (!member.isVerified) {
@@ -964,14 +1291,13 @@ router.post('/login', async (req, res, next) => {
     });
 
     const expiresIn = rememberMe ? '30d' : '7d';
-    const token = jwt.sign(
+    const token = signAppToken(
       {
         memberId: member.id,
         reference: member.membershipReference,
         email: member.email,
         role: 'MEMBER',
       },
-      JWT_SECRET,
       { expiresIn }
     );
 
@@ -1030,6 +1356,24 @@ router.post('/forgot-password/request-otp', async (req, res, next) => {
     }).parse(req.body);
 
     const cleanInput = mobile.trim();
+    const limits = getSecurityLimits();
+    const forgotQuota = await consumeRequestQuota({
+      key: normalizeThrottleKey('FORGOT_PWD_OTP', cleanInput.replace(/\D/g, '').slice(-10) || cleanInput),
+      scope: 'FORGOT_PASSWORD',
+      maxAttempts: limits.forgotPasswordMaxRequests,
+      windowMs: limits.forgotPasswordWindowMs,
+      lockoutMs: limits.forgotPasswordLockoutMs,
+      auditEmail: maskMobile(cleanInput),
+      ip: req.ip,
+    });
+    if (!forgotQuota.allowed) {
+      res.setHeader('Retry-After', forgotQuota.retryAfterSeconds);
+      return res.status(429).json({
+        error: 'Too many password reset requests. Please try again later.',
+        retryAfterSeconds: forgotQuota.retryAfterSeconds,
+      });
+    }
+
     // Search member by formatted or plain mobile
     const member = await prisma.member.findFirst({
       where: {
@@ -1134,6 +1478,15 @@ router.post('/forgot-password/verify-otp', async (req, res, next) => {
     }).parse(req.body);
 
     const cleanInput = mobile.trim();
+    const forgotVerifyKey = normalizeThrottleKey('FORGOT_PWD_VERIFY', cleanInput.replace(/\D/g, '').slice(-10) || cleanInput);
+    const forgotVerifyLock = await checkThrottleLock({ key: forgotVerifyKey });
+    if (forgotVerifyLock.locked) {
+      res.setHeader('Retry-After', forgotVerifyLock.retryAfterSeconds);
+      return res.status(429).json({
+        error: 'Too many incorrect reset OTP attempts. Please try again later.',
+        retryAfterSeconds: forgotVerifyLock.retryAfterSeconds,
+      });
+    }
     const member = await prisma.member.findFirst({
       where: {
         OR: [
@@ -1174,13 +1527,32 @@ router.post('/forgot-password/verify-otp', async (req, res, next) => {
 
     const isValid = verifyOtp(otp, otpRecord.otpHash);
     if (!isValid) {
+      const limits = getSecurityLimits();
+      const failRes = await recordThrottleAttempt({
+        key: forgotVerifyKey,
+        scope: 'OTP_VERIFY',
+        maxAttempts: limits.otpMaxFailedAttempts,
+        windowMs: limits.otpWindowMs,
+        lockoutMs: limits.otpLockoutMs,
+        auditEmail: member.email,
+        ip: req.ip,
+      });
       await prisma.memberOtp.update({
         where: { id: otpRecord.id },
         data: { attempts: { increment: 1 } },
       });
+      if (failRes.locked) {
+        res.setHeader('Retry-After', failRes.retryAfterSeconds);
+        return res.status(429).json({
+          error: 'Too many incorrect reset OTP attempts. Please try again later.',
+          retryAfterSeconds: failRes.retryAfterSeconds,
+        });
+      }
       const remaining = otpRecord.maxAttempts - (otpRecord.attempts + 1);
       return res.status(400).json({ error: `Invalid OTP code. (${remaining} attempts remaining)` });
     }
+
+    await resetThrottle({ key: forgotVerifyKey });
 
     // Invalidate OTP
     await prisma.memberOtp.update({
@@ -1188,14 +1560,14 @@ router.post('/forgot-password/verify-otp', async (req, res, next) => {
       data: { isUsed: true, usedAt: new Date() },
     });
 
-    // Create single-use password reset token (10 minute validity)
-    const resetToken = jwt.sign(
+    // Create single-use password reset token bound to current passwordHash prefix (10 minute validity)
+    const resetToken = signAppToken(
       {
         memberId: member.id,
         mobile: member.mobile,
         purpose: 'PASSWORD_RESET_AUTHORIZED',
+        pwdPrefix: member.passwordHash ? member.passwordHash.slice(0, 12) : '',
       },
-      JWT_SECRET,
       { expiresIn: '10m' }
     );
 
@@ -1223,12 +1595,20 @@ router.post('/forgot-password/reset-password', async (req, res, next) => {
 
     let decoded;
     try {
-      decoded = jwt.verify(resetToken, JWT_SECRET);
+      decoded = verifyAppToken(resetToken);
       if (decoded.purpose !== 'PASSWORD_RESET_AUTHORIZED' || !decoded.memberId) {
         throw new Error('Invalid token');
       }
     } catch {
       return res.status(401).json({ error: 'Password reset session has expired. Please verify your mobile number again.' });
+    }
+
+    const currentMember = await prisma.member.findUnique({
+      where: { id: decoded.memberId },
+      select: { id: true, passwordHash: true },
+    });
+    if (!currentMember || (currentMember.passwordHash ? currentMember.passwordHash.slice(0, 12) : '') !== (decoded.pwdPrefix || '')) {
+      return res.status(401).json({ error: 'This password reset link/token has already been used or is invalid.' });
     }
 
     const saltRounds = 10;
@@ -1271,7 +1651,22 @@ router.post('/forgot-password/reset-password', async (req, res, next) => {
 
 // GET /api/membership/me
 router.get('/me', authenticateMemberToken, async (req, res) => {
-  res.json({ member: req.member });
+  const authFlags = await prisma.member.findUnique({
+    where: { id: req.member.id },
+    select: { passwordHash: true, clerkId: true },
+  });
+  const hasLocalPassword = Boolean(
+    authFlags?.passwordHash &&
+      authFlags.passwordHash !== 'CLERK_MANAGED' &&
+      authFlags.passwordHash !== 'GOOGLE_OAUTH'
+  );
+  res.json({
+    member: {
+      ...req.member,
+      hasLocalPassword,
+      authProvider: hasLocalPassword ? 'LOCAL_PASSWORD' : 'SOCIAL_CLERK',
+    },
+  });
 });
 
 // PUT /api/membership/profile
@@ -1340,7 +1735,8 @@ router.get('/bookings', authenticateMemberToken, async (req, res, next) => {
     // Find bookings by memberId OR matching contactEmail / contactPhone safely
     const orConditions = [{ memberId: member.id }];
     if (member.email) {
-      orConditions.push({ contactEmail: member.email.toLowerCase() });
+      orConditions.push({ contactEmail: member.email.toLowerCase().trim() });
+      orConditions.push({ contactEmail: member.email.trim() });
     }
     if (member.mobile) {
       orConditions.push({ contactPhone: member.mobile });
@@ -1355,12 +1751,16 @@ router.get('/bookings', authenticateMemberToken, async (req, res, next) => {
         OR: orConditions,
       },
       include: {
+        package: true,
         departure: true,
         route: true,
         travellers: true,
         payments: {
           where: { status: 'SUCCESS' },
           select: { id: true, amount: true, createdAt: true, paymentMethod: true },
+        },
+        refunds: {
+          orderBy: { createdAt: 'desc' },
         },
       },
       orderBy: { createdAt: 'desc' },
@@ -1373,10 +1773,46 @@ router.get('/bookings', authenticateMemberToken, async (req, res, next) => {
         ...b,
         depositPaid: paid,
         balanceDue: Math.max(0, b.totalAmount - paid),
+        refund: b.refunds?.[0] || null,
+        refunds: b.refunds || [],
       };
     });
 
     res.json({ bookings: formatted, count: formatted.length });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/membership/refunds
+router.get('/refunds', authenticateMemberToken, async (req, res, next) => {
+  try {
+    const member = req.member;
+    const orConditions = [{ memberId: member.id }];
+    if (member.email) {
+      orConditions.push({ booking: { contactEmail: member.email.toLowerCase() } });
+    }
+    if (member.mobile) {
+      orConditions.push({ booking: { contactPhone: member.mobile } });
+    }
+
+    const refunds = await prisma.refund.findMany({
+      where: {
+        OR: orConditions,
+      },
+      include: {
+        booking: {
+          include: {
+            package: true,
+            route: true,
+            departure: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    res.json({ refunds, count: refunds.length });
   } catch (error) {
     next(error);
   }
@@ -1500,7 +1936,7 @@ router.post('/change-password', authenticateMemberToken, async (req, res, next) 
 router.delete('/account', authenticateMemberToken, async (req, res, next) => {
   try {
     const memberId = req.member.id;
-    const { password, reason } = req.body || {};
+    const { password, reason, clerkToken, confirmText } = req.body || {};
 
     const fullMember = await prisma.member.findUnique({
       where: { id: memberId },
@@ -1511,11 +1947,25 @@ router.delete('/account', authenticateMemberToken, async (req, res, next) => {
     }
 
     if (fullMember.status === 'DELETED') {
-      return res.status(400).json({ error: 'This account has already been deleted.' });
+      return res.status(400).json({ error: 'This account has already been permanently deleted.' });
     }
 
-    // Re-authenticate using account password if member has a local password hash
-    if (fullMember.passwordHash && fullMember.passwordHash !== 'CLERK_MANAGED') {
+    if (fullMember.status === 'PENDING_DELETION') {
+      const scheduledDate = fullMember.scheduledDeletionDate ? new Date(fullMember.scheduledDeletionDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'in 35 days';
+      return res.status(400).json({
+        error: `This account is already scheduled for permanent deletion on ${scheduledDate}.`,
+        status: 'PENDING_DELETION',
+        scheduledDeletionDate: fullMember.scheduledDeletionDate,
+      });
+    }
+
+    const hasLocalPassword = Boolean(
+      fullMember.passwordHash &&
+        fullMember.passwordHash !== 'CLERK_MANAGED' &&
+        fullMember.passwordHash !== 'GOOGLE_OAUTH'
+    );
+
+    if (hasLocalPassword) {
       if (!password) {
         return res.status(400).json({ error: 'Current account password is required to confirm deletion.' });
       }
@@ -1523,11 +1973,45 @@ router.delete('/account', authenticateMemberToken, async (req, res, next) => {
       if (!isMatch) {
         return res.status(400).json({ error: 'Incorrect account password. Deletion cancelled for your security.' });
       }
+    } else {
+      // Social / Clerk-managed account: NEVER accept a random password; require verified Clerk session + explicit confirmation
+      if (password && !clerkToken) {
+        return res.status(400).json({
+          error: 'Social sign-in accounts cannot be deleted with a password. Please re-verify your active social session and type DELETE to confirm.',
+        });
+      }
+      if (String(confirmText || '').trim().toUpperCase() !== 'DELETE') {
+        return res.status(400).json({ error: 'Please type DELETE to confirm permanent account closure.' });
+      }
+      const secretKey = getClerkSecretKey();
+      if (secretKey) {
+        if (!clerkToken) {
+          return res.status(401).json({
+            error: 'Provider re-authentication token is required. Please sign in again to confirm deletion.',
+          });
+        }
+        try {
+          const verifiedPayload = await verifyToken(clerkToken, { secretKey });
+          if (!verifiedPayload?.sub || (fullMember.clerkId && verifiedPayload.sub !== fullMember.clerkId)) {
+            return res.status(401).json({
+              error: 'Re-authentication identity mismatch. Please sign in with the matching account.',
+            });
+          }
+        } catch {
+          return res.status(401).json({
+            error: 'Your social session has expired or is invalid. Please sign in again to confirm deletion.',
+          });
+        }
+      } else if (!fullMember.clerkId) {
+        return res.status(400).json({ error: 'Unable to verify account identity for deletion.' });
+      }
     }
 
-    const deletionTimestamp = new Date();
+    const deletionRequestedAt = new Date();
+    // Retention period: exactly 35 days
+    const scheduledDeletionDate = new Date(deletionRequestedAt.getTime() + 35 * 24 * 60 * 60 * 1000);
 
-    // Cancel unconfirmed/pending bookings
+    // Cancel unconfirmed/pending bookings immediately
     await prisma.booking.updateMany({
       where: {
         memberId: memberId,
@@ -1535,60 +2019,60 @@ router.delete('/account', authenticateMemberToken, async (req, res, next) => {
       },
       data: {
         status: 'CANCELLED',
-        cancellationReason: 'Devotee requested permanent membership closure and account deletion.',
-        cancelledAt: deletionTimestamp,
+        cancellationReason: 'Devotee submitted 35-day account deletion retention request.',
+        cancelledAt: deletionRequestedAt,
       },
     });
 
-    // Anonymize personal info and soft-delete member record
-    // Preserve financial and tax-audit records by retaining unique ID and reference
-    const anonymizedEmail = `deleted_${memberId.slice(0, 8)}_${Date.now()}@deleted.shlloka.test`;
+    // Invalidate active OTPs
+    await prisma.memberOtp.deleteMany({
+      where: { memberId },
+    });
+
+    // Mark account as PENDING_DELETION with scheduled retention timestamps
+    // Profile details and records are preserved during the 35-day retention period
     await prisma.member.update({
       where: { id: memberId },
       data: {
-        status: 'DELETED',
-        deletedAt: deletionTimestamp,
+        status: 'PENDING_DELETION',
+        deletionStatus: 'PENDING_DELETION',
+        deletionRequestedAt,
+        scheduledDeletionDate,
         deletionReason: reason ? String(reason).slice(0, 500) : 'Devotee requested account deletion via My Account portal',
-        firstName: 'Deleted',
-        lastName: 'Member',
-        email: anonymizedEmail,
-        mobile: null,
-        whatsapp: null,
-        avatarUrl: null,
-        dateOfBirth: null,
-        gender: null,
-        state: '',
-        city: '',
-        passwordHash: null,
-        clerkId: null,
-        internalNotes: `Account permanently closed on ${deletionTimestamp.toISOString()}. Original Devotee: ${fullMember.firstName} ${fullMember.lastName}.`,
       },
-    });
-
-    // Invalidate and delete any active OTPs
-    await prisma.memberOtp.deleteMany({
-      where: { memberId },
     });
 
     // Record formal audit log
     await prisma.auditLog.create({
       data: {
         userEmail: fullMember.email,
-        action: 'MEMBER_ACCOUNT_DELETED',
+        action: 'MEMBER_ACCOUNT_DELETION_REQUESTED',
         entity: 'MEMBER',
         entityId: memberId,
         details: JSON.stringify({
           membershipReference: fullMember.membershipReference,
-          previousEmail: fullMember.email,
-          reason: reason || 'Devotee requested account deletion',
-          deletedAt: deletionTimestamp,
+          email: fullMember.email,
+          deletionRequestedAt,
+          scheduledDeletionDate,
+          retentionPeriodDays: 35,
+          reason: reason || 'Devotee requested account deletion via My Account portal',
         }),
       },
     });
 
+    const formattedScheduledDate = scheduledDeletionDate.toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+
     res.json({
       success: true,
-      message: 'Your Shloka Yatra membership account and personal details have been deleted successfully.',
+      status: 'PENDING_DELETION',
+      deletionRequestedAt,
+      scheduledDeletionDate,
+      retentionDays: 35,
+      message: `Your account deletion request has been submitted. Your account has entered a secure 35-day retention period and will be permanently deleted on ${formattedScheduledDate}. You have been signed out.`,
     });
   } catch (error) {
     next(error);
@@ -1598,7 +2082,7 @@ router.delete('/account', authenticateMemberToken, async (req, res, next) => {
 // -------------------------------------------------------------
 // Test helper for integration test suites ONLY (not in production)
 // -------------------------------------------------------------
-if (process.env.NODE_ENV === 'test' || process.env.NODE_ENV === 'development') {
+if (process.env.NODE_ENV === 'test') {
   router.get('/test-helper/get-latest-otp', async (req, res) => {
     const { mobile } = req.query;
     if (!mobile) return res.status(400).json({ error: 'mobile required' });

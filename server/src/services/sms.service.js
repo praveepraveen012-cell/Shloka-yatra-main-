@@ -29,14 +29,23 @@ export function generateOtpCode() {
   return crypto.randomInt(100000, 1000000).toString();
 }
 
-// Hash OTP with SHA-256 with salt for secure DB storage
-export function hashOtp(otp, salt = 'shloka_otp_salt_2027') {
-  return crypto.createHash('sha256').update(`${otp}:${salt}`).digest('hex');
+// Hash OTP with per-OTP random 16-byte salt for secure DB storage
+export function hashOtp(otp, salt = crypto.randomBytes(16).toString('hex')) {
+  const digest = crypto.createHash('sha256').update(`${otp}:${salt}`).digest('hex');
+  return `${salt}:${digest}`;
 }
 
-export function verifyOtp(otp, hash, salt = 'shloka_otp_salt_2027') {
-  const computed = hashOtp(otp, salt);
-  return crypto.timingSafeEqual(Buffer.from(computed), Buffer.from(hash));
+export function verifyOtp(otp, storedHash) {
+  if (!storedHash || typeof storedHash !== 'string') return false;
+  if (storedHash.includes(':')) {
+    const [salt, expectedHex] = storedHash.split(':');
+    const computedHex = crypto.createHash('sha256').update(`${otp}:${salt}`).digest('hex');
+    if (computedHex.length !== expectedHex.length) return false;
+    return crypto.timingSafeEqual(Buffer.from(computedHex), Buffer.from(expectedHex));
+  }
+  const legacyComputed = crypto.createHash('sha256').update(`${otp}:shloka_otp_salt_2027`).digest('hex');
+  if (legacyComputed.length !== storedHash.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(legacyComputed), Buffer.from(storedHash));
 }
 
 /**

@@ -10,7 +10,9 @@
     "db:generate": "npx prisma generate",
     "db:push": "npx prisma db push",
     "db:seed": "node src/seed.js",
-    "test": "node --test tests/admin_management_system.test.js tests/single_admin_auth.test.js tests/temporary_offline_payment_mode.test.js tests/member_registration_and_admin.test.js tests/offline_payment_workflow.test.js",
+    "backup": "node src/scripts/backup.js",
+    "restore": "node src/scripts/restore.js",
+    "test": "node --test --test-concurrency=1 tests/admin_management_system.test.js tests/single_admin_auth.test.js tests/temporary_offline_payment_mode.test.js tests/member_registration_and_admin.test.js tests/offline_payment_workflow.test.js tests/account_deletion_retention.test.js tests/refund_management_lifecycle.test.js tests/automatic_departure_management.test.js tests/admin_panel_fixes_and_exports.test.js tests/three_divisions_and_separation.test.js",
     "test:unit": "node --test tests/admin_management_system.test.js tests/single_admin_auth.test.js",
     "test:api": "node --test tests/temporary_offline_payment_mode.test.js tests/offline_payment_workflow.test.js",
     "test:integration": "node --test tests/member_registration_and_admin.test.js",
@@ -18,7 +20,7 @@
     "test:all": "npm test"
   },
   "dependencies": {
-    "@clerk/backend": "^3.32.0",
+    "@clerk/backend": "^3.35.1",
     "@prisma/client": "^5.22.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
@@ -27,6 +29,7 @@
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
+    "nodemailer": "^10.6.2",
     "zod": "^3.24.1"
   },
   "devDependencies": {

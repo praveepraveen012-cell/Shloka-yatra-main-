@@ -3,6 +3,7 @@ import path from 'path';
 import { z } from 'zod';
 import prisma from '../prisma.js';
 import { optionalUserOrMember } from '../middleware/auth.js';
+import { syncDepartureSeats } from '../services/departureSeats.service.js';
 
 const router = Router();
 
@@ -31,6 +32,8 @@ const travellerSchema = z.object({
 const createBookingSchema = z.object({
   departureId: z.string().min(1, 'Departure batch is required'),
   routeId: z.string().min(1, 'Route is required'),
+  packageId: z.string().optional().nullable(),
+  occupancyType: z.enum(['TWIN', 'SINGLE', 'DOUBLE']).optional().default('DOUBLE'),
   passportType: z.enum(['INDIAN', 'FOREIGN']),
   contactName: z.string().min(2, 'Contact person name is required'),
   contactEmail: z.string().email('Valid email address is required'),
@@ -117,8 +120,13 @@ router.post('/', optionalUserOrMember, async (req, res, next) => {
       // 2. Fetch authoritative pricing
       const pricingTier = await tx.pricingTier.findFirst({
         where: {
-          routeId: data.routeId,
-          passportType: data.passportType,
+          OR: [
+            { routeId: data.routeId, passportType: data.passportType },
+            { route: { code: data.routeId }, passportType: data.passportType },
+          ],
+        },
+        include: {
+          route: true,
         },
       });
 
@@ -126,12 +134,19 @@ router.post('/', optionalUserOrMember, async (req, res, next) => {
         throw new Error('Pricing not configured for this route and passport combination');
       }
 
+      let basePricePerPerson = pricingTier.basePrice;
+      if (pricingTier.route?.code === 'kamakhya-arunachal' && data.occupancyType === 'SINGLE') {
+        basePricePerPerson = 140000;
+      }
+
       // Calculate authoritative amounts on server
-      const baseAmount = pricingTier.basePrice * travellersCount;
+      const baseAmount = basePricePerPerson * travellersCount;
       const gstRate = data.passportType === 'INDIAN' ? pricingTier.gstPercentage / 100 : 0;
       const gstAmount = Math.round(baseAmount * gstRate);
       const supplementAmount = pricingTier.foreignAirfareSupplement * travellersCount;
       const totalAmount = baseAmount + gstAmount;
+
+      const resolvedPackageId = data.packageId || departure.packageId || pricingTier.route?.packageId || null;
 
       // 3. Generate unique booking reference
       let bookingReference = generateBookingReference();
@@ -171,17 +186,20 @@ router.post('/', optionalUserOrMember, async (req, res, next) => {
       const isOffline = data.paymentMethod === 'OFFLINE' || data.paymentMethod === 'OFFLINE_TEST';
       const initialStatus = isOffline ? 'PENDING_CONFIRMATION' : 'PENDING';
       const initialPaymentStatus = isOffline ? 'PENDING_VERIFICATION' : 'UNPAID';
+      const resolvedDivision = departure.division || pricingTier.route?.division || 'KAILASH';
 
       // 4. Create Booking record with travellers
       const booking = await tx.booking.create({
         data: {
           bookingReference,
+          division: resolvedDivision,
           departureId: data.departureId,
           routeId: data.routeId,
+          packageId: resolvedPackageId,
           passportType: data.passportType,
-          contactName: data.contactName,
-          contactEmail: data.contactEmail,
-          contactPhone: data.contactPhone,
+          contactName: data.contactName.trim(),
+          contactEmail: data.contactEmail.toLowerCase().trim(),
+          contactPhone: data.contactPhone.trim(),
           totalTravellers: travellersCount,
           baseAmount,
           gstAmount,
@@ -191,6 +209,7 @@ router.post('/', optionalUserOrMember, async (req, res, next) => {
           status: initialStatus,
           paymentStatus: initialPaymentStatus,
           paymentMethod: data.paymentMethod || 'ONLINE',
+          bookingSource: 'WEBSITE',
           termsAcceptedVersion: 'DRAFT-V1.0-NOV-2026',
           memberId: matchedMemberId,
           notes: data.notes || '',
@@ -245,28 +264,15 @@ router.post('/', optionalUserOrMember, async (req, res, next) => {
         },
       });
 
-      // 5. Reserve seats on departure batch
-      const updatedBooked = departure.bookedSeats + travellersCount;
-      let newStatus = departure.status;
-      if (updatedBooked >= departure.totalCapacity) {
-        newStatus = 'SOLD_OUT';
-      } else if (departure.totalCapacity - updatedBooked <= 5) {
-        newStatus = 'FAST_FILLING';
-      }
-
-      await tx.departure.update({
-        where: { id: departure.id },
-        data: {
-          bookedSeats: updatedBooked,
-          status: newStatus,
-        },
-      });
+      // 5. Automatically calculate and synchronize booked seats on departure batch
+      await syncDepartureSeats(departure.id, tx);
 
       // 6. If Offline Payment, create pending verification payment transaction
       if (isOffline) {
         await tx.payment.create({
           data: {
             bookingId: booking.id,
+            division: resolvedDivision,
             transactionId: `OFFLINE-${bookingReference}`,
             paymentMethod: data.paymentMethod || 'OFFLINE_TEST',
             paymentMode: 'BANK_TRANSFER',
@@ -306,6 +312,16 @@ router.post('/', optionalUserOrMember, async (req, res, next) => {
       booking: result,
     });
   } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    if (error.message && (
+      error.message.includes('Insufficient seats') ||
+      error.message.includes('Departure batch not found') ||
+      error.message.includes('Pricing structure not found')
+    )) {
+      return res.status(400).json({ error: error.message });
+    }
     next(error);
   }
 });
@@ -612,6 +628,8 @@ router.post('/:id/cancel-request', optionalUserOrMember, async (req, res, next) 
       where: { id },
       include: {
         departure: true,
+        route: true,
+        package: true,
         payments: { where: { status: 'SUCCESS' } },
       },
     });
@@ -647,46 +665,98 @@ router.post('/:id/cancel-request', optionalUserOrMember, async (req, res, next) 
       return res.status(400).json({ error: 'Booking is already cancelled' });
     }
 
+    // Check for existing active or pending refund request
+    const existingRefund = await prisma.refund.findFirst({
+      where: {
+        bookingId: booking.id,
+        status: { notIn: ['REJECTED'] },
+      },
+    });
+    if (existingRefund) {
+      return res.status(400).json({
+        error: `A refund request (${existingRefund.refundReference}) is already recorded with status: ${existingRefund.status.replace(/_/g, ' ')}. Duplicate requests cannot be submitted.`,
+        refund: existingRefund,
+      });
+    }
+
     // Calculate calendar days before departure
     const now = new Date();
     const depDate = new Date(booking.departure.arrivalDate);
     const diffMs = depDate.getTime() - now.getTime();
     const daysBeforeDeparture = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
 
-    // Contractual refund slabs:
-    // >= 75 days: 25% charge (75% refund)
-    // 60-74 days: 50% charge (50% refund)
-    // 30-59 days: 75% charge (25% refund)
-    // < 30 days: 100% charge (0% refund)
+    // Sum of all successful payments made towards package
+    const totalPaid = booking.payments.reduce((sum, p) => sum + p.amount, 0);
+    const packageCode = booking.route?.code || booking.package?.packageId || '';
+
     let cancellationChargeRate = 1.0;
-    if (daysBeforeDeparture >= 75) {
-      cancellationChargeRate = 0.25;
-    } else if (daysBeforeDeparture >= 60) {
-      cancellationChargeRate = 0.5;
-    } else if (daysBeforeDeparture >= 30) {
-      cancellationChargeRate = 0.75;
+    let cancellationChargeAmount = totalPaid;
+
+    if (packageCode.includes('dwaraka')) {
+      // Dwaraka & Somnath official brochure cancellation terms:
+      // 30+ days: 100% refund less ₹5,000 administrative charge
+      // 15-29 days: 50% refund
+      // < 15 days: No refund (100% charge)
+      if (daysBeforeDeparture >= 30) {
+        cancellationChargeAmount = Math.min(5000, totalPaid);
+        cancellationChargeRate = totalPaid > 0 ? cancellationChargeAmount / totalPaid : 0;
+      } else if (daysBeforeDeparture >= 15) {
+        cancellationChargeRate = 0.5;
+        cancellationChargeAmount = Math.round(totalPaid * 0.5);
+      } else {
+        cancellationChargeRate = 1.0;
+        cancellationChargeAmount = totalPaid;
+      }
+    } else if (packageCode.includes('kamakhya')) {
+      // Kamakhya & Arunachal official brochure cancellation terms:
+      // 45+ days: 100% refund less ₹10,000 administrative processing
+      // 30-44 days: 25% cancellation charge (75% refund)
+      // 15-29 days: 50% cancellation charge (50% refund)
+      // < 15 days: No refund (100% charge)
+      if (daysBeforeDeparture >= 45) {
+        cancellationChargeAmount = Math.min(10000, totalPaid);
+        cancellationChargeRate = totalPaid > 0 ? cancellationChargeAmount / totalPaid : 0;
+      } else if (daysBeforeDeparture >= 30) {
+        cancellationChargeRate = 0.25;
+        cancellationChargeAmount = Math.round(totalPaid * 0.25);
+      } else if (daysBeforeDeparture >= 15) {
+        cancellationChargeRate = 0.5;
+        cancellationChargeAmount = Math.round(totalPaid * 0.5);
+      } else {
+        cancellationChargeRate = 1.0;
+        cancellationChargeAmount = totalPaid;
+      }
     } else {
-      cancellationChargeRate = 1.0;
+      // Kailash Mansarovar Parikrama Master Contract (Clause C4):
+      // >= 75 days: 25% charge (75% refund)
+      // 60-74 days: 50% charge (50% refund)
+      // 30-59 days: 75% charge (25% refund)
+      // < 30 days: 100% charge (0% refund)
+      if (daysBeforeDeparture >= 75) {
+        cancellationChargeRate = 0.25;
+      } else if (daysBeforeDeparture >= 60) {
+        cancellationChargeRate = 0.5;
+      } else if (daysBeforeDeparture >= 30) {
+        cancellationChargeRate = 0.75;
+      } else {
+        cancellationChargeRate = 1.0;
+      }
+      const packageBasePrice = booking.baseAmount;
+      cancellationChargeAmount = Math.round(packageBasePrice * cancellationChargeRate);
     }
 
     const packageBasePrice = booking.baseAmount;
-    const cancellationChargeAmount = Math.round(packageBasePrice * cancellationChargeRate);
-
-    // Sum of all successful payments made towards package
-    const totalPaid = booking.payments.reduce((sum, p) => sum + p.amount, 0);
-
-    // Single refund formula from contract C4:
-    // Package Refund = max(0, totalPaid - cancellationChargeAmount)
-    // Note: GST collected is non-refundable per tax regulations
     const netRefundAmount = Math.max(0, totalPaid - cancellationChargeAmount);
-
     const refundReference = `REF-2027-${Math.floor(1000 + Math.random() * 9000)}`;
+    const packageTitle = booking.package?.title || booking.route?.name || 'Sacred Pilgrimage 2027';
 
     const result = await prisma.$transaction(async (tx) => {
-      // 1. Create Refund record
+      // 1. Create Refund record with initial REFUND_REQUESTED status
       const refund = await tx.refund.create({
         data: {
           bookingId: booking.id,
+          memberId: booking.memberId || (req.member ? req.member.id : null),
+          division: booking.division || 'KAILASH',
           refundReference,
           cancellationReason,
           noticeDate: now,
@@ -697,44 +767,34 @@ router.post('/:id/cancel-request', optionalUserOrMember, async (req, res, next) 
           cancellationChargeAmount,
           taxRefundAmount: 0,
           netRefundAmount,
-          status: 'PENDING',
-          notes: `Voluntary cancellation ${daysBeforeDeparture} days prior to departure. Proposed ${Math.round(
-            (1 - cancellationChargeRate) * 100
-          )}% refund slab applied. Pending finance verification.`,
+          status: 'REFUND_REQUESTED',
+          packageDetails: packageTitle,
+          originalBookingAmount: booking.totalAmount,
+          requestedRefundAmount: netRefundAmount,
+          notes: `Voluntary cancellation submitted ${daysBeforeDeparture} days prior to departure. Proposed refund: ₹${netRefundAmount.toLocaleString('en-IN')}. Awaiting administrative review.`,
         },
       });
 
-      // 2. Update Booking status
+      // 2. Update Booking status (do NOT mark paymentStatus as REFUNDED until disbursement confirmed)
       await tx.booking.update({
         where: { id: booking.id },
         data: {
           status: 'CANCELLED',
-          paymentStatus: netRefundAmount > 0 ? 'REFUNDED' : booking.paymentStatus,
+          paymentStatus: totalPaid > 0 ? 'REFUND_REQUESTED' : 'UNPAID',
           cancellationReason,
           cancelledAt: now,
           refundAmount: netRefundAmount,
         },
       });
 
-      // 3. Release seat capacity back to departure
-      const newBookedSeats = Math.max(0, booking.departure.bookedSeats - booking.totalTravellers);
-      let newDepStatus = booking.departure.status;
-      if (newBookedSeats < booking.departure.totalCapacity) {
-        newDepStatus = booking.departure.totalCapacity - newBookedSeats <= 5 ? 'FAST_FILLING' : 'AVAILABLE';
-      }
-      await tx.departure.update({
-        where: { id: booking.departure.id },
-        data: {
-          bookedSeats: newBookedSeats,
-          status: newDepStatus,
-        },
-      });
+      // 3. Release seat capacity back to departure with automatic calculation
+      await syncDepartureSeats(booking.departure.id, tx);
 
       // 4. Audit log
       await tx.auditLog.create({
         data: {
           userEmail: booking.contactEmail,
-          action: 'BOOKING_CANCELLED',
+          action: 'BOOKING_CANCELLED_REFUND_REQUESTED',
           entity: 'BOOKING',
           entityId: booking.id,
           details: JSON.stringify({
@@ -743,6 +803,7 @@ router.post('/:id/cancel-request', optionalUserOrMember, async (req, res, next) 
             cancellationChargeRate,
             netRefundAmount,
             reason: cancellationReason,
+            status: 'REFUND_REQUESTED',
           }),
           ipAddress: req.ip,
         },
@@ -751,8 +812,8 @@ router.post('/:id/cancel-request', optionalUserOrMember, async (req, res, next) 
       return refund;
     });
 
-    res.json({
-      message: 'Cancellation request recorded and refund calculation generated',
+    res.status(201).json({
+      message: 'Cancellation confirmed and refund request submitted for administrative review.',
       refund: result,
       refundCalculation: {
         refundReference: result.refundReference,

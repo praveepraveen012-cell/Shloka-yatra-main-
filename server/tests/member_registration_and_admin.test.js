@@ -455,7 +455,8 @@ describe('Advanced Member Registration, Authentication and Admin Integration Sui
 
     assert.strictEqual(deleteRes.status, 200);
     assert.strictEqual(deleteRes.body.success, true);
-    assert.match(deleteRes.body.message, /deleted successfully/i);
+    assert.strictEqual(deleteRes.body.status, 'PENDING_DELETION');
+    assert.match(deleteRes.body.message, /deleted|retention/i);
   });
 
   test('Test G3: Deleted member session token is rejected on authenticated routes', async () => {
@@ -464,7 +465,7 @@ describe('Advanced Member Registration, Authentication and Admin Integration Sui
       .set('Authorization', `Bearer ${memberToken}`);
 
     assert.strictEqual(meRes.status, 403);
-    assert.match(meRes.body.error, /deleted/i);
+    assert.match(meRes.body.error, /deletion|deleted/i);
   });
 
   test('Test G4: Deleted member cannot log in', async () => {
@@ -475,8 +476,9 @@ describe('Advanced Member Registration, Authentication and Admin Integration Sui
         password: newPassword,
       });
 
-    // Email was anonymized and status is DELETED, so lookup fails
+    // Account is in PENDING_DELETION or DELETED status so login is rejected with HTTP 401
     assert.strictEqual(loginRes.status, 401);
+    assert.match(loginRes.body.error, /no user registered|no member account/i);
   });
 
   test('Test G5: Admin members list excludes deleted member by default', async () => {
@@ -486,19 +488,18 @@ describe('Advanced Member Registration, Authentication and Admin Integration Sui
 
     assert.strictEqual(adminMembersRes.status, 200);
     const found = adminMembersRes.body.members.find((m) => m.id === registeredMemberId);
-    assert.strictEqual(found, undefined, 'Deleted member should NOT appear in default admin list');
+    assert.strictEqual(found, undefined, 'Deleted/pending retention member should NOT appear in default admin list');
   });
 
-  test('Test G6: Admin members list includes deleted member when querying status=DELETED', async () => {
+  test('Test G6: Admin members list includes deleted member when querying view=deleted or status=PENDING_DELETION', async () => {
     const adminDeletedRes = await request(app)
-      .get('/api/admin/members?status=DELETED')
+      .get('/api/admin/members?view=deleted')
       .set('Authorization', `Bearer ${adminToken}`);
 
     assert.strictEqual(adminDeletedRes.status, 200);
     const found = adminDeletedRes.body.members.find((m) => m.id === registeredMemberId);
-    assert.ok(found, 'Deleted member should appear in status=DELETED filter');
-    assert.strictEqual(found.status, 'DELETED');
-    assert.strictEqual(found.firstName, 'Deleted');
+    assert.ok(found, 'Pending retention member should appear in view=deleted filter');
+    assert.strictEqual(found.status, 'PENDING_DELETION');
   });
 
   after(async () => {

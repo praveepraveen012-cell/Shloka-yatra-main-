@@ -1,9 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { AlertTriangle, Calculator, ShieldCheck, Search, HelpCircle, FileText, ArrowRight, Printer } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { AlertTriangle, Calculator, ShieldCheck, Search, HelpCircle, FileText, ArrowRight, Printer, Compass } from 'lucide-react';
 import { CANCELLATION_POLICY, CANCELLATION_SLABS, CONTRACT_METADATA } from '../data/legalData';
+import { ALL_PACKAGES } from '../data/packagesData';
 
 export default function CancellationPolicyPage() {
+  const [searchParams] = useSearchParams();
+  const pkgParam = searchParams.get('package');
+  const [activePackageId, setActivePackageId] = useState('kailash-mansarovar-2027');
   const [searchQuery, setSearchQuery] = useState('');
   // Interactive Calculator State
   const [calcPackagePrice, setCalcPackagePrice] = useState(350000);
@@ -12,7 +16,16 @@ export default function CancellationPolicyPage() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, []);
+    if (pkgParam) {
+      if (pkgParam.includes('dwaraka') || pkgParam.includes('somnath')) {
+        setActivePackageId('dwaraka-somnath-2027');
+      } else if (pkgParam.includes('kamakhya') || pkgParam.includes('arunachal')) {
+        setActivePackageId('kamakhya-arunachal-2027');
+      } else {
+        setActivePackageId('kailash-mansarovar-2027');
+      }
+    }
+  }, [pkgParam]);
 
   // Compute cancellation calculations dynamically
   const calculateRefund = () => {
@@ -74,12 +87,114 @@ export default function CancellationPolicyPage() {
           <p className="lead text-[#D9E2EF] max-w-3xl text-sm sm:text-base md:text-lg leading-relaxed">
             Official commercial terms governing voluntary cancellations, clear percentage slabs, the single refund formula, company cancellation protections, and genuine force majeure events.
           </p>
+
+          {/* Package Switcher Tabs */}
+          <div className="flex flex-wrap gap-2.5 mt-8">
+            {ALL_PACKAGES.map((pkg) => {
+              const isSelected = activePackageId === pkg.id;
+              return (
+                <button
+                  key={pkg.id}
+                  type="button"
+                  onClick={() => setActivePackageId(pkg.id)}
+                  className={`px-5 py-2.5 rounded-full text-xs sm:text-sm font-bold transition-all cursor-pointer flex items-center gap-2 ${
+                    isSelected
+                      ? 'bg-[#D9A441] text-[#101D35] shadow-lg scale-105'
+                      : 'bg-white/10 text-white hover:bg-white/20 border border-white/20'
+                  }`}
+                >
+                  <Compass size={16} />
+                  <span>{pkg.shortTitle}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 
       {/* Main Container */}
       <section className="py-8 sm:py-12 bg-[#F5F8FC]">
         <div className="wrap px-4 sm:px-6">
+          {activePackageId !== 'kailash-mansarovar-2027' ? (
+            /* Dedicated Policy View for Dwaraka or Kamakhya */
+            (() => {
+              const curPkg = ALL_PACKAGES.find((p) => p.id === activePackageId);
+              return (
+                <div className="max-w-4xl mx-auto space-y-8">
+                  <div className="p-6 sm:p-8 bg-white rounded-3xl border border-slate-200 shadow-sm">
+                    <div className="flex items-center justify-between mb-4 pb-4 border-b border-slate-100 flex-wrap gap-2">
+                      <div>
+                        <span className="text-xs uppercase font-bold text-[#2F6FED] tracking-wider block">
+                          Official Brochure Terms
+                        </span>
+                        <h2 className="font-heading font-bold text-xl sm:text-2xl text-[#071B3A]">
+                          {curPkg.title} – Cancellation & Refund Rules
+                        </h2>
+                      </div>
+                      <span className="text-xs font-bold px-3 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                        {curPkg.badge}
+                      </span>
+                    </div>
+
+                    <div className="space-y-4 my-6">
+                      {curPkg.cancellationPolicy?.terms?.map((term, idx) => (
+                        <div key={idx} className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 text-sm leading-relaxed flex items-start gap-3">
+                          <span className="w-6 h-6 rounded-full bg-blue-100 text-[#2F6FED] font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                            {idx + 1}
+                          </span>
+                          <span>{term}</span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {curPkg.paymentTerms?.bankDetails && (
+                      <div className="mt-8 p-5 rounded-2xl bg-[#041329] text-white border border-[#2F6FED]">
+                        <h4 className="font-heading font-bold text-base text-[#D9A441] mb-2">
+                          Official Account for Yatra Remittances
+                        </h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-slate-300">
+                          <div>
+                            <span className="text-slate-400 block">Beneficiary Name</span>
+                            <strong className="text-white text-sm">{curPkg.paymentTerms.bankDetails.accountName}</strong>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block">Bank & Account Type</span>
+                            <strong className="text-white text-sm">{curPkg.paymentTerms.bankDetails.bank} ({curPkg.paymentTerms.bankDetails.accountType})</strong>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block">Current Account Number</span>
+                            <strong className="text-amber-300 font-mono text-sm">{curPkg.paymentTerms.bankDetails.accountNo}</strong>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block">IFSC Code</span>
+                            <strong className="text-amber-300 font-mono text-sm">{curPkg.paymentTerms.bankDetails.ifsc}</strong>
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-3 pt-3 border-t border-white/10">
+                          {curPkg.paymentTerms.notice} Helpline: {curPkg.paymentTerms.helpline}
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="mt-6 p-4 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs">
+                      <strong>Client Confirmation Notice:</strong> This cancellation policy is preserved verbatim from the official {curPkg.title} brochure PDF and is included in the Client Confirmation Report for final sign-off.
+                    </div>
+
+                    <div className="mt-6 text-center">
+                      <Link
+                        to={`/book?package=${curPkg.id}`}
+                        className="inline-flex items-center gap-2 px-8 py-3.5 rounded-full bg-[#2F6FED] hover:bg-blue-600 text-white font-bold text-sm shadow-md"
+                      >
+                        <span>Proceed to {curPkg.shortTitle} Booking</span>
+                        <ArrowRight size={16} />
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()
+          ) : (
+            <>
           {/* Key Principles Callout */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 mb-8 sm:mb-10">
             <div className="bg-white rounded-2xl p-5 sm:p-6 border border-[#D9E2EF] shadow-sm">
@@ -289,6 +404,8 @@ export default function CancellationPolicyPage() {
               ))}
             </div>
           </div>
+          </>
+          )}
         </div>
       </section>
     </div>

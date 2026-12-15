@@ -1,58 +1,56 @@
-const ipRequestStore = new Map();
-
-// Periodic cleanup of stale IP buckets every 5 minutes (unref so tests/processes can exit cleanly)
-const cleanupTimer = setInterval(() => {
-  const now = Date.now();
-  for (const [key, data] of ipRequestStore.entries()) {
-    if (now - data.resetTime > 60000) {
-      ipRequestStore.delete(key);
-    }
-  }
-}, 5 * 60 * 1000);
-if (cleanupTimer.unref) {
-  cleanupTimer.unref();
-}
+import { checkThrottleLock, recordThrottleAttempt, normalizeThrottleKey } from '../services/securityThrottle.service.js';
 
 /**
- * In-memory rate limiting middleware
- * @param {Object} options
- * @param {number} options.windowMs - Time window in milliseconds (default 60s)
- * @param {number} options.max - Max requests per windowMs (default 60)
- * @param {string} options.message - Error message when rate exceeded
+ * Persistent DB-backed IP rate limiting middleware.
+ * Uses req.ip (governed by Express 'trust proxy') and never trusts arbitrary X-Forwarded-For headers.
  */
-export function rateLimiter({ windowMs = 60000, max = 60, message = 'Too many requests, please try again later.' } = {}) {
-  return (req, res, next) => {
-    // Skip rate limiting during automated test suites
-    if (process.env.NODE_ENV === 'test' || process.env.npm_lifecycle_event?.includes('test')) {
-      return next();
-    }
+export function rateLimiter({
+  windowMs = 60000,
+  max = 60,
+  message = 'Too many requests, please try again later.',
+  scope = 'IP_LIMIT',
+} = {}) {
+  return async (req, res, next) => {
+    try {
+      const ip = req.ip || req.socket?.remoteAddress || 'unknown-ip';
+      const routeKey = `${ip}:${req.baseUrl || req.path}`;
+      const key = normalizeThrottleKey(scope, routeKey);
 
-    const ip = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown-ip';
-    const key = `${ip}:${req.baseUrl || req.path}`;
-    const now = Date.now();
+      const lockState = await checkThrottleLock({ key });
+      if (lockState.locked) {
+        res.setHeader('Retry-After', lockState.retryAfterSeconds);
+        return res.status(429).json({
+          error: message,
+          retryAfterSeconds: lockState.retryAfterSeconds,
+        });
+      }
 
-    const record = ipRequestStore.get(key) || { count: 0, resetTime: now + windowMs };
-
-    if (now > record.resetTime) {
-      record.count = 1;
-      record.resetTime = now + windowMs;
-    } else {
-      record.count += 1;
-    }
-
-    ipRequestStore.set(key, record);
-
-    res.setHeader('X-RateLimit-Limit', max);
-    res.setHeader('X-RateLimit-Remaining', Math.max(0, max - record.count));
-    res.setHeader('X-RateLimit-Reset', Math.ceil(record.resetTime / 1000));
-
-    if (record.count > max) {
-      return res.status(429).json({
-        error: message,
-        retryAfterSeconds: Math.ceil((record.resetTime - now) / 1000),
+      const result = await recordThrottleAttempt({
+        key,
+        scope,
+        maxAttempts: max,
+        windowMs,
+        lockoutMs: windowMs,
+        ip,
       });
-    }
 
-    next();
+      const remaining = Math.max(0, max - result.record.attempts);
+      res.setHeader('X-RateLimit-Limit', max);
+      res.setHeader('X-RateLimit-Remaining', remaining);
+
+      if (result.record.attempts > max) {
+        res.setHeader('Retry-After', result.retryAfterSeconds || Math.ceil(windowMs / 1000));
+        return res.status(429).json({
+          error: message,
+          retryAfterSeconds: result.retryAfterSeconds || Math.ceil(windowMs / 1000),
+        });
+      }
+
+      next();
+    } catch (err) {
+      // Fail open only if throttle storage encounters transient unexpected error, log warning
+      console.warn('Rate limiter warning:', err?.message || err);
+      next();
+    }
   };
 }

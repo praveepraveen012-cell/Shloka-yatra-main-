@@ -17,16 +17,16 @@ export default function AdminAuditLogsPage() {
   return (
     <AdminLayout title="System Audit Trail & History" subtitle="Immutable operational log of administrative actions, pricing edits, and booking state transitions">
       {loading ? (
-        <p style={{ color: '#D9E2EF' }}>Loading audit records...</p>
+        <p style={{ color: '#333333' }}>Loading audit records...</p>
       ) : logs.length === 0 ? (
-        <div style={{ background: '#071B3A', padding: '40px', borderRadius: '16px', textAlign: 'center', color: '#D9E2EF', border: '1px solid #102C52' }}>
+        <div style={{ background: '#FFFFFF', padding: '40px', borderRadius: '16px', textAlign: 'center', color: '#333333', border: '1px solid #E2E5E9' }}>
           No audit entries recorded yet.
         </div>
       ) : (
-        <div style={{ overflowX: 'auto', background: '#071B3A', borderRadius: '18px', border: '1px solid #102C52' }}>
-          <table style={{ width: '100%', minWidth: '700px', borderCollapse: 'collapse', fontSize: '0.88rem', color: '#FFFFFF' }}>
+        <div style={{ overflowX: 'auto', background: '#FFFFFF', borderRadius: '18px', border: '1px solid #E2E5E9' }}>
+          <table style={{ width: '100%', minWidth: '700px', borderCollapse: 'collapse', fontSize: '0.88rem', color: '#111111' }}>
             <thead>
-              <tr style={{ background: '#041329', borderBottom: '1px solid #102C52', color: '#D9E2EF', textAlign: 'left' }}>
+              <tr style={{ background: '#F8F9FA', borderBottom: '1px solid #E2E5E9', color: '#333333', textAlign: 'left' }}>
                 <th style={{ padding: '16px 20px' }}>Timestamp</th>
                 <th style={{ padding: '16px 20px' }}>Action</th>
                 <th style={{ padding: '16px 20px' }}>Entity</th>
@@ -36,8 +36,8 @@ export default function AdminAuditLogsPage() {
             </thead>
             <tbody>
               {logs.map((log) => (
-                <tr key={log.id} style={{ borderBottom: '1px solid #102C52' }}>
-                  <td style={{ padding: '14px 20px', color: '#D9E2EF', whiteSpace: 'nowrap' }}>
+                <tr key={log.id} style={{ borderBottom: '1px solid #E2E5E9' }}>
+                  <td style={{ padding: '14px 20px', color: '#333333', whiteSpace: 'nowrap' }}>
                     {new Date(log.createdAt).toLocaleString()}
                   </td>
                   <td style={{ padding: '14px 20px' }}>
@@ -45,8 +45,8 @@ export default function AdminAuditLogsPage() {
                       style={{
                         padding: '4px 10px',
                         borderRadius: '6px',
-                        background: '#102C52',
-                        color: '#FFFFFF',
+                        background: '#E2E5E9',
+                        color: '#111111',
                         border: '1px solid #2F6FED',
                         fontFamily: 'monospace',
                         fontSize: '0.78rem',
@@ -59,10 +59,10 @@ export default function AdminAuditLogsPage() {
                   <td style={{ padding: '14px 20px', color: '#2F6FED', fontWeight: 600 }}>
                     {log.entity} {log.entityId ? `#${log.entityId.slice(0, 8)}` : ''}
                   </td>
-                  <td style={{ padding: '14px 20px', color: '#FFFFFF' }}>
+                  <td style={{ padding: '14px 20px', color: '#111111' }}>
                     {log.userEmail || 'System / Public'}
                   </td>
-                  <td style={{ padding: '14px 20px', color: '#D9E2EF', fontFamily: 'monospace', fontSize: '0.78rem' }}>
+                  <td style={{ padding: '14px 20px', color: '#333333', fontFamily: 'monospace', fontSize: '0.78rem' }}>
                     {log.details || '-'}
                   </td>
                 </tr>

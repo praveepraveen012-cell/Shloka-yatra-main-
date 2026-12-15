@@ -8,6 +8,7 @@ const calculateSchema = z.object({
   routeId: z.string().min(1, 'Route ID is required'),
   passportType: z.enum(['INDIAN', 'FOREIGN']),
   travellersCount: z.number().int().min(1).max(20).default(1),
+  occupancyType: z.enum(['TWIN', 'SINGLE', 'DOUBLE']).optional().default('DOUBLE'),
 });
 
 // GET all pricing tiers
@@ -53,8 +54,10 @@ router.post('/calculate', async (req, res, next) => {
 
     const pricingTier = await prisma.pricingTier.findFirst({
       where: {
-        routeId,
-        passportType,
+        OR: [
+          { routeId, passportType },
+          { route: { code: routeId }, passportType },
+        ],
       },
       include: {
         route: true,
@@ -65,7 +68,10 @@ router.post('/calculate', async (req, res, next) => {
       return res.status(404).json({ error: 'Pricing structure not found for selected route and passport type.' });
     }
 
-    const basePerPerson = pricingTier.basePrice;
+    let basePerPerson = pricingTier.basePrice;
+    if (pricingTier.route.code === 'kamakhya-arunachal' && req.body.occupancyType === 'SINGLE') {
+      basePerPerson = 140000;
+    }
     const baseAmount = basePerPerson * travellersCount;
 
     // GST: 5% on Indian passport bookings

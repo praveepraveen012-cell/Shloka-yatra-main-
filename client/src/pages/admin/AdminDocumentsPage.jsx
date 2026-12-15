@@ -186,127 +186,99 @@ export default function AdminDocumentsPage() {
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))',
             gap: '16px',
             marginBottom: '24px',
           }}
         >
-          {/* Card 1: Total */}
-          <div
-            style={{
-              background: '#071B3A',
-              padding: '18px 20px',
-              borderRadius: '16px',
-              border: '1px solid rgba(217, 226, 239, 0.15)',
-            }}
-          >
-            <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: '#8CA8CC', display: 'block', fontWeight: 600 }}>
-              Total Submissions
-            </span>
-            <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#FFFFFF', marginTop: '4px' }}>
-              {metrics.totalSubmitted}
+          {[
+            {
+              label: 'Total Submissions',
+              count: metrics.totalSubmitted,
+              subtext: 'All official documents',
+              countColor: '#111111',
+              dotColor: '#555555',
+            },
+            {
+              label: 'Pending Initial Review',
+              count: metrics.pendingReview,
+              subtext: 'Newly submitted',
+              countColor: '#B45309',
+              dotColor: '#B45309',
+            },
+            {
+              label: 'Under Active Review',
+              count: metrics.underReview,
+              subtext: 'Medical & legal review',
+              countColor: '#1D4ED8',
+              dotColor: '#1D4ED8',
+            },
+            {
+              label: 'Clarification Requested',
+              count: metrics.clarificationRequested,
+              subtext: 'Action required by yatri',
+              countColor: '#C2410C',
+              dotColor: '#C2410C',
+            },
+            {
+              label: 'Verified & Accepted',
+              count: metrics.accepted,
+              subtext: 'Cleared for high-altitude',
+              countColor: '#15803D',
+              dotColor: '#15803D',
+            },
+            {
+              label: 'Not Accepted / Rejected',
+              count: metrics.notAccepted,
+              subtext: 'Deficient or contraindicated',
+              countColor: '#B91C1C',
+              dotColor: '#B91C1C',
+            },
+          ].map((card) => (
+            <div
+              key={card.label}
+              style={{
+                background: '#FFFFFF',
+                padding: '18px 20px',
+                borderRadius: '14px',
+                border: '1px solid #E2E5E9',
+                minHeight: '118px',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <span style={{ fontSize: '13.5px', color: '#111111', fontWeight: 600, lineHeight: 1.3 }}>
+                  {card.label}
+                </span>
+                <span
+                  style={{
+                    width: '8px',
+                    height: '8px',
+                    borderRadius: '50%',
+                    background: card.dotColor,
+                    flexShrink: 0,
+                  }}
+                />
+              </div>
+              <div style={{ fontSize: '28px', fontWeight: 700, color: card.countColor, margin: '6px 0 4px', lineHeight: 1.1 }}>
+                {card.count}
+              </div>
+              <span style={{ fontSize: '13px', color: '#555555', lineHeight: 1.3 }}>
+                {card.subtext}
+              </span>
             </div>
-            <span style={{ fontSize: '0.75rem', color: '#8CA8CC' }}>All official documents</span>
-          </div>
-
-          {/* Card 2: Pending Review */}
-          <div
-            style={{
-              background: '#071B3A',
-              padding: '18px 20px',
-              borderRadius: '16px',
-              border: '1px solid rgba(147, 51, 234, 0.3)',
-            }}
-          >
-            <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: '#D8B4FE', display: 'block', fontWeight: 600 }}>
-              Pending Initial Review
-            </span>
-            <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#C084FC', marginTop: '4px' }}>
-              {metrics.pendingReview}
-            </div>
-            <span style={{ fontSize: '0.75rem', color: '#A855F7' }}>Newly submitted</span>
-          </div>
-
-          {/* Card 3: Under Review */}
-          <div
-            style={{
-              background: '#071B3A',
-              padding: '18px 20px',
-              borderRadius: '16px',
-              border: '1px solid rgba(59, 130, 246, 0.3)',
-            }}
-          >
-            <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: '#93C5FD', display: 'block', fontWeight: 600 }}>
-              Under Active Review
-            </span>
-            <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#60A5FA', marginTop: '4px' }}>
-              {metrics.underReview}
-            </div>
-            <span style={{ fontSize: '0.75rem', color: '#3B82F6' }}>Medical & legal review</span>
-          </div>
-
-          {/* Card 4: Clarification Requested */}
-          <div
-            style={{
-              background: '#071B3A',
-              padding: '18px 20px',
-              borderRadius: '16px',
-              border: '1px solid rgba(245, 158, 11, 0.3)',
-            }}
-          >
-            <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: '#FCD34D', display: 'block', fontWeight: 600 }}>
-              Clarification Requested
-            </span>
-            <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#FBBF24', marginTop: '4px' }}>
-              {metrics.clarificationRequested}
-            </div>
-            <span style={{ fontSize: '0.75rem', color: '#F59E0B' }}>Action required by yatri</span>
-          </div>
-
-          {/* Card 5: Accepted */}
-          <div
-            style={{
-              background: '#071B3A',
-              padding: '18px 20px',
-              borderRadius: '16px',
-              border: '1px solid rgba(16, 185, 129, 0.3)',
-            }}
-          >
-            <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: '#6EE7B7', display: 'block', fontWeight: 600 }}>
-              Verified & Accepted
-            </span>
-            <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#34D399', marginTop: '4px' }}>
-              {metrics.accepted}
-            </div>
-            <span style={{ fontSize: '0.75rem', color: '#10B981' }}>Cleared for high-altitude</span>
-          </div>
-
-          {/* Card 6: Not Accepted */}
-          <div
-            style={{
-              background: '#071B3A',
-              padding: '18px 20px',
-              borderRadius: '16px',
-              border: '1px solid rgba(239, 68, 68, 0.3)',
-            }}
-          >
-            <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: '#FCA5A5', display: 'block', fontWeight: 600 }}>
-              Not Accepted / Rejected
-            </span>
-            <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#F87171', marginTop: '4px' }}>
-              {metrics.notAccepted}
-            </div>
-            <span style={{ fontSize: '0.75rem', color: '#EF4444' }}>Deficient or contraindicated</span>
-          </div>
+          ))}
         </div>
 
         {/* Search & Filter Controls */}
         <div
           style={{
-            background: '#071B3A',
+            background: '#FFFFFF',
             padding: '20px',
             borderRadius: '16px',
-            border: '1px solid rgba(217, 226, 239, 0.15)',
+            border: '1px solid #E2E5E9',
             marginBottom: '24px',
             display: 'flex',
             flexWrap: 'wrap',
@@ -319,7 +291,7 @@ export default function AdminDocumentsPage() {
             <div style={{ position: 'relative', width: '100%' }}>
               <Search
                 size={16}
-                color="#8CA8CC"
+                color="#555555"
                 style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }}
               />
               <input
@@ -331,9 +303,9 @@ export default function AdminDocumentsPage() {
                   width: '100%',
                   padding: '10px 14px 10px 38px',
                   borderRadius: '10px',
-                  background: '#041329',
-                  border: '1px solid rgba(217, 226, 239, 0.2)',
-                  color: '#FFFFFF',
+                  background: '#F8F9FA',
+                  border: '1px solid #E2E5E9',
+                  color: '#111111',
                   fontSize: '0.88rem',
                   outline: 'none',
                 }}
@@ -344,8 +316,7 @@ export default function AdminDocumentsPage() {
               style={{
                 padding: '0 16px',
                 borderRadius: '10px',
-                background: '#2F6FED',
-                color: '#FFFFFF',
+                background: '#2F6FED', color: '#FFFFFF',
                 fontWeight: 600,
                 fontSize: '0.85rem',
                 border: 'none',
@@ -364,9 +335,9 @@ export default function AdminDocumentsPage() {
               style={{
                 padding: '10px 14px',
                 borderRadius: '10px',
-                background: '#041329',
-                border: '1px solid rgba(217, 226, 239, 0.2)',
-                color: '#FFFFFF',
+                background: '#F8F9FA',
+                border: '1px solid #E2E5E9',
+                color: '#111111',
                 fontSize: '0.88rem',
                 outline: 'none',
                 cursor: 'pointer',
@@ -387,9 +358,9 @@ export default function AdminDocumentsPage() {
               style={{
                 padding: '10px 14px',
                 borderRadius: '10px',
-                background: '#041329',
-                border: '1px solid rgba(217, 226, 239, 0.2)',
-                color: '#FFFFFF',
+                background: '#F8F9FA',
+                border: '1px solid #E2E5E9',
+                color: '#111111',
                 fontSize: '0.88rem',
                 outline: 'none',
                 cursor: 'pointer',
@@ -408,7 +379,7 @@ export default function AdminDocumentsPage() {
                 borderRadius: '10px',
                 background: 'rgba(47, 111, 237, 0.2)',
                 border: '1px solid #2F6FED',
-                color: '#FFFFFF',
+                color: '#111111',
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
@@ -426,21 +397,21 @@ export default function AdminDocumentsPage() {
         {/* Document Register Table */}
         <div
           style={{
-            background: '#071B3A',
+            background: '#FFFFFF',
             borderRadius: '16px',
-            border: '1px solid rgba(217, 226, 239, 0.15)',
+            border: '1px solid #E2E5E9',
             overflow: 'hidden',
           }}
         >
           {loading ? (
-            <div style={{ padding: '60px', textAlign: 'center', color: '#8CA8CC' }}>
+            <div style={{ padding: '60px', textAlign: 'center', color: '#555555' }}>
               <RefreshCw size={24} className="animate-spin mx-auto mb-3 text-[#2F6FED]" />
               <div>Loading submitted pilgrimage documents...</div>
             </div>
           ) : documents.length === 0 ? (
-            <div style={{ padding: '60px', textAlign: 'center', color: '#8CA8CC' }}>
+            <div style={{ padding: '60px', textAlign: 'center', color: '#555555' }}>
               <FileText size={36} className="mx-auto mb-3 opacity-40" />
-              <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#FFFFFF', marginBottom: '4px' }}>
+              <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#111111', marginBottom: '4px' }}>
                 No Documents Submitted Yet
               </div>
               <p style={{ fontSize: '0.85rem' }}>
@@ -451,7 +422,7 @@ export default function AdminDocumentsPage() {
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }}>
                 <thead>
-                  <tr style={{ background: '#041329', color: '#D9E2EF', borderBottom: '1px solid rgba(217, 226, 239, 0.15)', textAlign: 'left' }}>
+                  <tr style={{ background: '#F8F9FA', color: '#333333', borderBottom: '1px solid #E2E5E9', textAlign: 'left' }}>
                     <th style={{ padding: '14px 16px' }}>Devotee & Contact</th>
                     <th style={{ padding: '14px 16px' }}>Booking Reference</th>
                     <th style={{ padding: '14px 16px' }}>Document Details</th>
@@ -471,26 +442,26 @@ export default function AdminDocumentsPage() {
                       <tr
                         key={doc.id}
                         style={{
-                          borderBottom: '1px solid rgba(217, 226, 239, 0.08)',
+                          borderBottom: '1px solid #E2E5E9',
                           transition: 'background 0.2s',
                         }}
                       >
                         {/* Devotee */}
                         <td style={{ padding: '14px 16px' }}>
-                          <strong style={{ display: 'block', color: '#FFFFFF' }}>
+                          <strong style={{ display: 'block', color: '#111111' }}>
                             {doc.traveller?.fullName || doc.signerName || 'Primary Devotee'}
                           </strong>
-                          <span style={{ fontSize: '0.78rem', color: '#8CA8CC', fontFamily: 'monospace' }}>
+                          <span style={{ fontSize: '0.78rem', color: '#555555', fontFamily: 'monospace' }}>
                             Passport: {doc.traveller?.passportNumber || 'N/A'}
                           </span>
                         </td>
 
                         {/* Booking */}
                         <td style={{ padding: '14px 16px' }}>
-                          <span style={{ color: '#FCD34D', fontWeight: 700, fontFamily: 'monospace' }}>
+                          <span style={{ color: '#9A6F04', fontWeight: 700, fontFamily: 'monospace' }}>
                             {doc.booking?.bookingReference || 'N/A'}
                           </span>
-                          <span style={{ display: 'block', fontSize: '0.76rem', color: '#8CA8CC' }}>
+                          <span style={{ display: 'block', fontSize: '0.76rem', color: '#555555' }}>
                             {doc.booking?.departure?.batchName || '2027 Batch'}
                           </span>
                         </td>
@@ -503,8 +474,9 @@ export default function AdminDocumentsPage() {
                                 display: 'inline-block',
                                 padding: '2px 8px',
                                 borderRadius: '4px',
-                                background: isMedical ? 'rgba(59, 130, 246, 0.15)' : isRisk ? 'rgba(217, 119, 6, 0.15)' : 'rgba(16, 185, 129, 0.15)',
-                                color: isMedical ? '#93C5FD' : isRisk ? '#FCD34D' : '#6EE7B7',
+                                background: isMedical ? '#EFF6FF' : isRisk ? '#FFFBEB' : '#ECFDF5',
+                                color: isMedical ? '#1D4ED8' : isRisk ? '#B45309' : '#15803D',
+                                border: isMedical ? '1px solid #BFDBFE' : isRisk ? '1px solid #FDE68A' : '1px solid #A7F3D0',
                                 fontSize: '0.75rem',
                                 fontWeight: 700,
                                 fontFamily: 'monospace',
@@ -513,20 +485,20 @@ export default function AdminDocumentsPage() {
                               {doc.documentRef || doc.documentType}
                             </span>
                           </div>
-                          <span style={{ display: 'block', fontSize: '0.82rem', color: '#FFFFFF', marginTop: '3px' }}>
+                          <span style={{ display: 'block', fontSize: '0.82rem', color: '#111111', marginTop: '3px' }}>
                             {doc.documentTitle || doc.originalFilename}
                           </span>
                         </td>
 
                         {/* Version */}
-                        <td style={{ padding: '14px 16px', color: '#8CA8CC', fontSize: '0.8rem' }}>
+                        <td style={{ padding: '14px 16px', color: '#555555', fontSize: '0.8rem' }}>
                           <span style={{ display: 'inline-block', padding: '2px 6px', background: 'rgba(255,255,255,0.05)', borderRadius: '4px' }}>
                             {doc.version || 'Draft 1.0'}
                           </span>
                         </td>
 
                         {/* Submission Date */}
-                        <td style={{ padding: '14px 16px', color: '#8CA8CC', fontSize: '0.82rem' }}>
+                        <td style={{ padding: '14px 16px', color: '#555555', fontSize: '0.82rem' }}>
                           {new Date(doc.submittedAt || doc.createdAt).toLocaleDateString('en-IN', {
                             day: 'numeric',
                             month: 'short',
@@ -554,7 +526,7 @@ export default function AdminDocumentsPage() {
                             {badge.label}
                           </span>
                           {doc.rejectionReason && (
-                            <small style={{ display: 'block', color: '#F87171', fontSize: '0.74rem', marginTop: '4px', maxWidth: '240px' }}>
+                            <small style={{ display: 'block', color: '#B91C1C', fontSize: '0.74rem', marginTop: '4px', maxWidth: '240px' }}>
                               Note: {doc.rejectionReason}
                             </small>
                           )}
@@ -564,20 +536,9 @@ export default function AdminDocumentsPage() {
                         <td style={{ padding: '14px 16px', textAlign: 'right' }}>
                           <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', alignItems: 'center' }}>
                             <button
+                              type="button"
                               onClick={() => openReviewModal(doc)}
-                              style={{
-                                padding: '6px 14px',
-                                borderRadius: '8px',
-                                background: '#2F6FED',
-                                color: '#FFFFFF',
-                                border: 'none',
-                                fontSize: '0.82rem',
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '5px',
-                              }}
+                              className="admin-btn-gold"
                             >
                               <Eye size={14} />
                               Review & Audit
@@ -593,7 +554,7 @@ export default function AdminDocumentsPage() {
                                   borderRadius: '8px',
                                   background: 'rgba(255,255,255,0.08)',
                                   border: '1px solid rgba(255,255,255,0.15)',
-                                  color: '#FFFFFF',
+                                  color: '#111111',
                                   fontSize: '0.82rem',
                                   cursor: 'pointer',
                                   display: 'inline-flex',
@@ -635,12 +596,12 @@ export default function AdminDocumentsPage() {
           >
             <div
               style={{
-                background: '#071B3A',
+                background: '#FFFFFF',
                 borderRadius: '20px',
-                border: '1px solid rgba(217, 226, 239, 0.25)',
+                border: '1px solid #E2E5E9',
                 width: '100%',
                 maxWidth: '720px',
-                color: '#FFFFFF',
+                color: '#111111',
                 maxHeight: '90vh',
                 display: 'flex',
                 flexDirection: 'column',
@@ -652,8 +613,8 @@ export default function AdminDocumentsPage() {
               <div
                 style={{
                   padding: '20px 24px',
-                  background: '#041329',
-                  borderBottom: '1px solid rgba(217, 226, 239, 0.15)',
+                  background: '#F8F9FA',
+                  borderBottom: '1px solid #E2E5E9',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
@@ -661,10 +622,10 @@ export default function AdminDocumentsPage() {
               >
                 <div>
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', background: '#D9A441', color: '#071B3A', fontFamily: 'monospace' }}>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', background: '#D9A441', color: '#FFFFFF', fontFamily: 'monospace' }}>
                       {reviewModalDoc.documentRef}
                     </span>
-                    <span style={{ fontSize: '0.75rem', color: '#8CA8CC' }}>
+                    <span style={{ fontSize: '0.75rem', color: '#555555' }}>
                       {reviewModalDoc.version}
                     </span>
                   </div>
@@ -674,7 +635,7 @@ export default function AdminDocumentsPage() {
                 </div>
                 <button
                   onClick={() => setReviewModalDoc(null)}
-                  style={{ background: 'transparent', border: 'none', color: '#8CA8CC', cursor: 'pointer' }}
+                  style={{ background: 'transparent', border: 'none', color: '#555555', cursor: 'pointer' }}
                 >
                   <X size={20} />
                 </button>
@@ -683,25 +644,25 @@ export default function AdminDocumentsPage() {
               {/* Modal Body */}
               <form onSubmit={handleReviewSubmit} style={{ padding: '24px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '20px' }}>
                 {/* 1. Participant & Booking Information */}
-                <div style={{ background: '#041329', padding: '16px', borderRadius: '12px', border: '1px solid rgba(217, 226, 239, 0.1)' }}>
-                  <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', color: '#8CA8CC', fontWeight: 700, display: 'block', marginBottom: '8px' }}>
+                <div style={{ background: '#F8F9FA', padding: '16px', borderRadius: '12px', border: '1px solid #E2E5E9' }}>
+                  <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', color: '#555555', fontWeight: 700, display: 'block', marginBottom: '8px' }}>
                     Participant & Pilgrimage Context
                   </span>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', fontSize: '0.85rem' }}>
                     <div>
-                      <span style={{ color: '#8CA8CC', display: 'block', fontSize: '0.75rem' }}>Devotee Name:</span>
+                      <span style={{ color: '#555555', display: 'block', fontSize: '0.75rem' }}>Devotee Name:</span>
                       <strong>{reviewModalDoc.traveller?.fullName || reviewModalDoc.signerName}</strong>
                     </div>
                     <div>
-                      <span style={{ color: '#8CA8CC', display: 'block', fontSize: '0.75rem' }}>Booking Reference:</span>
-                      <strong style={{ color: '#FCD34D', fontFamily: 'monospace' }}>{reviewModalDoc.booking?.bookingReference}</strong>
+                      <span style={{ color: '#555555', display: 'block', fontSize: '0.75rem' }}>Booking Reference:</span>
+                      <strong style={{ color: '#9A6F04', fontFamily: 'monospace' }}>{reviewModalDoc.booking?.bookingReference}</strong>
                     </div>
                     <div>
-                      <span style={{ color: '#8CA8CC', display: 'block', fontSize: '0.75rem' }}>Passport Number:</span>
+                      <span style={{ color: '#555555', display: 'block', fontSize: '0.75rem' }}>Passport Number:</span>
                       <strong style={{ fontFamily: 'monospace' }}>{reviewModalDoc.traveller?.passportNumber || 'N/A'}</strong>
                     </div>
                     <div>
-                      <span style={{ color: '#8CA8CC', display: 'block', fontSize: '0.75rem' }}>Departure Batch:</span>
+                      <span style={{ color: '#555555', display: 'block', fontSize: '0.75rem' }}>Departure Batch:</span>
                       <span>{reviewModalDoc.booking?.departure?.batchName || 'Confirmed 2027'}</span>
                     </div>
                   </div>
@@ -709,19 +670,19 @@ export default function AdminDocumentsPage() {
 
                 {/* 2. Specific Document Content Breakdown */}
                 {reviewModalDoc.documentRef === 'SYPL-RISK-2027' && (
-                  <div style={{ background: '#041329', padding: '16px', borderRadius: '12px', border: '1px solid rgba(217, 226, 239, 0.1)' }}>
-                    <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', color: '#FCD34D', fontWeight: 700, display: 'block', marginBottom: '8px' }}>
+                  <div style={{ background: '#F8F9FA', padding: '16px', borderRadius: '12px', border: '1px solid #E2E5E9' }}>
+                    <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', color: '#9A6F04', fontWeight: 700, display: 'block', marginBottom: '8px' }}>
                       Section 8 Acknowledgements & 5-Page Initials Audit
                     </span>
                     <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
                       {(reviewModalDoc.pageInitials || ['P1', 'P2', 'P3', 'P4', 'P5']).map((ini, idx) => (
-                        <div key={idx} style={{ padding: '6px 10px', background: '#071B3A', borderRadius: '8px', border: '1px solid #2F6FED', fontSize: '0.78rem', textAlign: 'center' }}>
-                          <small style={{ display: 'block', color: '#8CA8CC' }}>Page {idx + 1}</small>
-                          <strong style={{ color: '#FFFFFF' }}>{ini || '✓'}</strong>
+                        <div key={idx} style={{ padding: '6px 10px', background: '#FFFFFF', borderRadius: '8px', border: '1px solid #2F6FED', fontSize: '0.78rem', textAlign: 'center' }}>
+                          <small style={{ display: 'block', color: '#555555' }}>Page {idx + 1}</small>
+                          <strong style={{ color: '#111111' }}>{ini || '✓'}</strong>
                         </div>
                       ))}
                     </div>
-                    <div style={{ fontSize: '0.82rem', color: '#D9E2EF' }}>
+                    <div style={{ fontSize: '0.82rem', color: '#333333' }}>
                       <div><strong>Signer Legal Name:</strong> {reviewModalDoc.signerName}</div>
                       <div><strong>Signing Location:</strong> {reviewModalDoc.signaturePlace || 'Kathmandu, Nepal'}</div>
                       <div><strong>Execution Date:</strong> {reviewModalDoc.signatureDate}</div>
@@ -731,17 +692,17 @@ export default function AdminDocumentsPage() {
                 )}
 
                 {reviewModalDoc.documentRef === 'SYPL-MED-2027' && (
-                  <div style={{ background: '#041329', padding: '16px', borderRadius: '12px', border: '1px solid rgba(217, 226, 239, 0.1)' }}>
-                    <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', color: '#93C5FD', fontWeight: 700, display: 'block', marginBottom: '8px' }}>
+                  <div style={{ background: '#F8F9FA', padding: '16px', borderRadius: '12px', border: '1px solid #E2E5E9' }}>
+                    <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', color: '#1D4ED8', fontWeight: 700, display: 'block', marginBottom: '8px' }}>
                       Physician Assessment & Photo Cross-Stamp Verification
                     </span>
-                    <div style={{ fontSize: '0.82rem', color: '#D9E2EF', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '8px' }}>
+                    <div style={{ fontSize: '0.82rem', color: '#333333', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '8px' }}>
                       <div><strong>Doctor Name:</strong> {reviewModalDoc.formData?.doctorName || 'Attending Physician'}</div>
                       <div><strong>Registration No:</strong> {reviewModalDoc.formData?.doctorRegistrationNumber || 'MCI Verified'}</div>
-                      <div><strong>Clinical Decision:</strong> <span style={{ color: '#34D399', fontWeight: 700 }}>{reviewModalDoc.formData?.medicalClearanceDecision || 'FIT'}</span></div>
+                      <div><strong>Clinical Decision:</strong> <span style={{ color: '#15803D', fontWeight: 700 }}>{reviewModalDoc.formData?.medicalClearanceDecision || 'FIT'}</span></div>
                       <div><strong>Hospital / Clinic:</strong> {reviewModalDoc.formData?.doctorClinic || 'Regional Health Center'}</div>
                     </div>
-                    <div style={{ marginTop: '10px', padding: '10px', background: 'rgba(217, 119, 6, 0.15)', borderRadius: '8px', fontSize: '0.78rem', color: '#FCD34D' }}>
+                    <div style={{ marginTop: '10px', padding: '10px', background: 'rgba(217, 119, 6, 0.15)', borderRadius: '8px', fontSize: '0.78rem', color: '#9A6F04' }}>
                       <strong>Clinical Rule:</strong> Registered physician must have stamped across the photo edge on Page 1. Verify before marking ACCEPTED.
                     </div>
                   </div>
@@ -749,7 +710,7 @@ export default function AdminDocumentsPage() {
 
                 {/* Uploaded File Link */}
                 {reviewModalDoc.filePath && (
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', background: '#041329', borderRadius: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', background: '#F8F9FA', borderRadius: '10px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem' }}>
                       <FileText size={18} color="#2F6FED" />
                       <span>{reviewModalDoc.originalFilename || 'Uploaded_Document.pdf'}</span>
@@ -761,8 +722,7 @@ export default function AdminDocumentsPage() {
                       style={{
                         padding: '6px 12px',
                         borderRadius: '8px',
-                        background: '#2F6FED',
-                        color: '#FFFFFF',
+                        background: '#2F6FED', color: '#FFFFFF',
                         fontSize: '0.8rem',
                         fontWeight: 600,
                         display: 'flex',
@@ -779,7 +739,7 @@ export default function AdminDocumentsPage() {
 
                 {/* 3. Review Decision Controls */}
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#D9E2EF', marginBottom: '8px' }}>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#333333', marginBottom: '8px' }}>
                     Select Administrative Review Outcome *
                   </label>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '8px' }}>
@@ -796,9 +756,9 @@ export default function AdminDocumentsPage() {
                         style={{
                           padding: '10px 8px',
                           borderRadius: '10px',
-                          background: reviewAction === item.action ? item.bg : '#041329',
-                          border: `1.5px solid ${reviewAction === item.action ? item.color : 'rgba(217, 226, 239, 0.15)'}`,
-                          color: reviewAction === item.action ? item.color : '#8CA8CC',
+                          background: reviewAction === item.action ? item.bg : '#F8F9FA',
+                          border: `1.5px solid ${reviewAction === item.action ? item.color : '#E2E5E9'}`,
+                          color: reviewAction === item.action ? item.color : '#555555',
                           fontSize: '0.8rem',
                           fontWeight: 700,
                           cursor: 'pointer',
@@ -812,7 +772,7 @@ export default function AdminDocumentsPage() {
 
                 {/* Review Notes (Required for Clarification & Rejection) */}
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#D9E2EF', marginBottom: '6px' }}>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#333333', marginBottom: '6px' }}>
                     Reviewer Notes {['REQUEST_CLARIFICATION', 'REJECT'].includes(reviewAction) ? '(Required *)' : '(Optional)'}
                   </label>
                   <textarea
@@ -824,9 +784,9 @@ export default function AdminDocumentsPage() {
                       width: '100%',
                       padding: '10px 12px',
                       borderRadius: '10px',
-                      background: '#041329',
-                      border: '1px solid rgba(217, 226, 239, 0.2)',
-                      color: '#FFFFFF',
+                      background: '#F8F9FA',
+                      border: '1px solid #E2E5E9',
+                      color: '#111111',
                       fontSize: '0.85rem',
                       outline: 'none',
                     }}
@@ -848,8 +808,8 @@ export default function AdminDocumentsPage() {
                       padding: '10px 18px',
                       borderRadius: '10px',
                       background: 'transparent',
-                      border: '1px solid rgba(217, 226, 239, 0.2)',
-                      color: '#D9E2EF',
+                      border: '1px solid #E2E5E9',
+                      color: '#333333',
                       fontSize: '0.85rem',
                       cursor: 'pointer',
                     }}
@@ -864,7 +824,7 @@ export default function AdminDocumentsPage() {
                       borderRadius: '10px',
                       background: '#059669',
                       border: 'none',
-                      color: '#FFFFFF',
+                      color: '#111111',
                       fontSize: '0.88rem',
                       fontWeight: 700,
                       cursor: 'pointer',

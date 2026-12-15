@@ -295,30 +295,32 @@ export const DAY_BY_DAY_ITINERARIES = {
 };
 
 export const OFFICIAL_INCLUSIONS = [
-  'Group Tibet Travel Permit and China group visa processing',
-  'All airport transfers and ground transportation in Nepal and Tibet in deluxe tourist coaches/vehicles',
-  'Domestic flights as specified (Option 2: KTM–LXA; Option 3: KTM–LXA and LXA–Ali/Pulan)',
-  'Twin/triple sharing hotel accommodation in Kathmandu (4-star / 3-star standard)',
-  'Best available guesthouses and mud/stone lodges during Tibet transit and Parikrama',
-  'Freshly cooked pure vegetarian meals (breakfast, lunch, dinner) by dedicated Nepali kitchen crew',
-  'Daily supply of hot boiled mineral drinking water throughout the high-altitude journey',
-  'Special Rudra Homam and puja at Pashupatinath Temple, Kathmandu',
-  'Lake Manasarovar sacred Aarti, havan ceremonies, and holy water collection vessels',
-  'Certified medical oxygen cylinders, pulse oximeters, and wilderness first-aid kits',
-  'Experienced English and Hindi speaking Tibetan guide and professional Sherpa team',
-  'Warm down jacket and high-capacity duffel bag for personal gear during the Yatra',
-  'Framed Yatra completion certificate and blessed pilgrimage souvenir',
+  'Tibet Travel Permit and Tibet/China visa fee',
+  'Kathmandu sightseeing, Havan and Puja',
+  'Accommodation in Kathmandu and route hotels/guesthouses',
+  'Dormitory-style guesthouse accommodation at Diraphuk and Zutulphuk',
+  'Pure vegetarian meals',
+  'Ground transportation as per itinerary',
+  'Professional Yatra leader and experienced support crew',
+  'Medical support service',
+  'Duffel bag, water bottle holder/hanger, rain poncho, fleece hat and sun cap',
+  'Oxygen support',
+  'Drinking water/mineral water',
+  'Applicable flight sectors for Options 2 and 3',
 ];
 
 export const OFFICIAL_EXCLUSIONS = [
-  'International flights from your home city to Kathmandu and return',
-  'Personal expenses (laundry, telephone calls, room service, extra beverages)',
-  'Horse / pony and personal horseman hire during the 3-day Kailash Parikrama (payable directly to Tibetan horse management)',
-  'Personal porter for carrying personal daypack during the Parikrama (payable directly)',
-  'Mandatory travel, medical, and high-altitude emergency helicopter evacuation insurance',
-  'Any unforeseen expenses caused by natural disasters, landslides, flight cancellations, permit delays, or border closures',
-  '5% GST extra for Indian passport holders (as applicable under Indian regulations)',
-  'Tips and gratuities for Sherpa staff, cook crew, guide, and drivers',
+  'International and domestic flights other than the sectors specifically included in the selected option',
+  'Nepal visa fee, if applicable',
+  'Medical and travel insurance, including evacuation cover',
+  'Medical treatment expenses',
+  'Horse and porter charges during Kailash Parikrama',
+  'Extra hotel nights',
+  'Hotel accommodation at Darchen when a participant does not continue the Parikrama and returns from Diraphuk',
+  'Vehicle costs for early exit from the Parikrama',
+  'Personal expenses',
+  'Helicopter costs if separately required',
+  'Additional costs caused by natural calamities, political disturbances, vehicle malfunction, flight cancellation or other unusual circumstances',
 ];
 
 export const OFFICIAL_PREPARATION_SAFETY = [

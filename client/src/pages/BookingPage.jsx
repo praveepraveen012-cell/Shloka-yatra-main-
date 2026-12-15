@@ -24,9 +24,20 @@ import {
   HeartPulse,
   Lock,
   Building,
+  Car,
+  Hotel,
+  MapPin,
+  Compass,
+  X,
 } from 'lucide-react';
 import api from '../services/api';
-import { CONTRACT_METADATA } from '../data/legalData';
+import {
+  CONTRACT_METADATA,
+  MASTER_TERMS,
+  CANCELLATION_POLICY,
+  PRIVACY_POLICY,
+} from '../data/legalData';
+import { ALL_PACKAGES, getPackageBySlugOrId } from '../data/packagesData';
 import RiskDeclarationModal from '../components/RiskDeclarationModal';
 
 const travellerSchema = z.object({
@@ -42,6 +53,8 @@ const travellerSchema = z.object({
 });
 
 const bookingFormSchema = z.object({
+  packageId: z.string().optional().default('kailash-mansarovar-2027'),
+  occupancyType: z.enum(['TWIN', 'SINGLE', 'DOUBLE']).optional().default('DOUBLE'),
   routeId: z.string().min(1, 'Please select a package option'),
   departureId: z.string().min(1, 'Please select a departure batch'),
   passportType: z.enum(['INDIAN', 'FOREIGN']),
@@ -85,11 +98,13 @@ const bookingFormSchema = z.object({
 });
 
 export default function BookingPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
   const [departures, setDepartures] = useState([]);
   const [routes, setRoutes] = useState([]);
+  const [selectedPackageId, setSelectedPackageId] = useState('kailash-mansarovar-2027');
+  const [occupancyType, setOccupancyType] = useState('DOUBLE');
   const [calculation, setCalculation] = useState(null);
   const [calculating, setCalculating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -97,6 +112,16 @@ export default function BookingPage() {
   const [activeStep, setActiveStep] = useState(1);
   const [isRiskModalOpen, setIsRiskModalOpen] = useState(false);
   const [riskDeclarationData, setRiskDeclarationData] = useState(null);
+  const [activeReviewDoc, setActiveReviewDoc] = useState(null);
+  const [reviewedDeclarations, setReviewedDeclarations] = useState({
+    terms: false,
+    cancellation: false,
+    schedule: false,
+    risk: false,
+    privacy: false,
+  });
+  const [declarationReviewedAt, setDeclarationReviewedAt] = useState({});
+  const [declarationAcceptedAt, setDeclarationAcceptedAt] = useState({});
 
   // Authenticated Member State
   const [currentMember, setCurrentMember] = useState(() => {
@@ -136,6 +161,8 @@ export default function BookingPage() {
   } = useForm({
     resolver: zodResolver(bookingFormSchema),
     defaultValues: {
+      packageId: 'kailash-mansarovar-2027',
+      occupancyType: 'DOUBLE',
       passportType: 'INDIAN',
       departureId: '',
       routeId: '',
@@ -253,9 +280,13 @@ export default function BookingPage() {
       });
   }, [navigate, setValue, getValues]);
 
+  const didInitStepRef = React.useRef(false);
+
   // Load initial departures and routes
   useEffect(() => {
-    window.scrollTo(0, 0);
+    if (!didInitStepRef.current) {
+      window.scrollTo(0, 0);
+    }
 
     async function init() {
       try {
@@ -278,11 +309,33 @@ export default function BookingPage() {
           setPaymentMethod('OFFLINE_TEST');
         }
 
-        const pkgParam = searchParams.get('package');
+        const pkgParam = searchParams.get('package') || searchParams.get('pkg');
         const routeParam = searchParams.get('routeCode') || searchParams.get('route');
         const depParam = searchParams.get('departureId') || searchParams.get('batch');
         const passportParam = searchParams.get('passport');
         const countParam = parseInt(searchParams.get('count') || searchParams.get('adults'), 10);
+
+        let initialPkg = 'kailash-mansarovar-2027';
+        if (pkgParam) {
+          const pLower = pkgParam.toLowerCase();
+          if (pLower.includes('dwaraka') || pLower.includes('somnath')) {
+            initialPkg = 'dwaraka-somnath-2027';
+          } else if (pLower.includes('kamakhya') || pLower.includes('arunachal')) {
+            initialPkg = 'kamakhya-arunachal-2027';
+          } else if (pLower.includes('ladakh') || pLower.includes('retreat')) {
+            initialPkg = 'ladakh-retreat-2027';
+          }
+        }
+        setSelectedPackageId(initialPkg);
+        setValue('packageId', initialPkg);
+
+        if (initialPkg === 'kamakhya-arunachal-2027') {
+          setOccupancyType('TWIN');
+          setValue('occupancyType', 'TWIN');
+        } else {
+          setOccupancyType('DOUBLE');
+          setValue('occupancyType', 'DOUBLE');
+        }
 
         if (passportParam) {
           setValue('passportType', passportParam === 'FOREIGN_NRI' || passportParam === 'FOREIGN' ? 'FOREIGN' : 'INDIAN');
@@ -291,6 +344,15 @@ export default function BookingPage() {
         let selectedRouteMatch = null;
         if (routeParam && rts.length > 0) {
           selectedRouteMatch = rts.find((r) => r.code === routeParam || r.id === routeParam);
+        }
+        if (!selectedRouteMatch && initialPkg === 'dwaraka-somnath-2027' && rts.length > 0) {
+          selectedRouteMatch = rts.find((r) => r.code === 'dwaraka-somnath' || r.packageId === 'dwaraka-somnath-2027' || r.name.toLowerCase().includes('dwaraka'));
+        }
+        if (!selectedRouteMatch && initialPkg === 'kamakhya-arunachal-2027' && rts.length > 0) {
+          selectedRouteMatch = rts.find((r) => r.code === 'kamakhya-arunachal' || r.packageId === 'kamakhya-arunachal-2027' || r.name.toLowerCase().includes('kamakhya'));
+        }
+        if (!selectedRouteMatch && initialPkg === 'ladakh-retreat-2027' && rts.length > 0) {
+          selectedRouteMatch = rts.find((r) => r.code === 'ladakh-retreat' || r.division === 'RETREATS' || r.name.toLowerCase().includes('ladakh'));
         }
         if (!selectedRouteMatch && pkgParam && rts.length > 0) {
           const num = parseInt(pkgParam.replace('option-', ''), 10);
@@ -313,6 +375,15 @@ export default function BookingPage() {
         let selectedDepMatch = null;
         if (depParam && deps.length > 0) {
           selectedDepMatch = deps.find((d) => d.id === depParam || String(d.batchNumber) === String(depParam) || d.id === `batch-${depParam}`);
+        }
+        if (!selectedDepMatch && initialPkg === 'dwaraka-somnath-2027' && deps.length > 0) {
+          selectedDepMatch = deps.find((d) => d.packageId === 'dwaraka-somnath-2027' || d.batchNumber === 9 || d.name.toLowerCase().includes('dwaraka'));
+        }
+        if (!selectedDepMatch && initialPkg === 'kamakhya-arunachal-2027' && deps.length > 0) {
+          selectedDepMatch = deps.find((d) => d.packageId === 'kamakhya-arunachal-2027' || d.batchNumber === 10 || d.name.toLowerCase().includes('kamakhya'));
+        }
+        if (!selectedDepMatch && initialPkg === 'ladakh-retreat-2027' && deps.length > 0) {
+          selectedDepMatch = deps.find((d) => d.division === 'RETREATS' || d.name.toLowerCase().includes('ladakh'));
         }
         if (!selectedDepMatch && deps.length > 0) {
           selectedDepMatch = deps[0];
@@ -339,11 +410,14 @@ export default function BookingPage() {
           }
         }
 
-        // Automatic step advancement: when visitor clicked a package button with preselected batch, advance directly to Contact / Traveller Info
-        if ((pkgParam || routeParam) && depParam) {
-          setActiveStep(3);
-        } else if (pkgParam || routeParam) {
-          setActiveStep(2);
+        // Automatic step advancement on initial load: when visitor clicked a package button, advance to Batch or Contact step
+        if (!didInitStepRef.current) {
+          didInitStepRef.current = true;
+          if ((pkgParam || routeParam) && depParam) {
+            setActiveStep(3);
+          } else if (pkgParam || routeParam) {
+            setActiveStep(2);
+          }
         }
       } catch (err) {
         setServerError('Unable to load departure schedule or route rates.');
@@ -352,7 +426,61 @@ export default function BookingPage() {
     init();
   }, [searchParams, setValue]);
 
-  // Recalculate price whenever package, nationality, or travellers count changes
+  // Package switch handler for multi-package support
+  const handlePackageChange = (newPkgId) => {
+    setSelectedPackageId(newPkgId);
+    setValue('packageId', newPkgId);
+
+    let nextRouteCode = '';
+    if (newPkgId === 'dwaraka-somnath-2027') {
+      const dwRoute = routes.find((r) => r.code === 'dwaraka-somnath' || r.packageId === 'dwaraka-somnath-2027' || r.name.toLowerCase().includes('dwaraka'));
+      const dwDep = departures.find((d) => d.packageId === 'dwaraka-somnath-2027' || d.batchNumber === 9 || d.name.toLowerCase().includes('dwaraka'));
+      if (dwRoute) {
+        setValue('routeId', dwRoute.id);
+        nextRouteCode = dwRoute.code || 'dwaraka-somnath';
+      }
+      if (dwDep) setValue('departureId', dwDep.id);
+      setOccupancyType('DOUBLE');
+      setValue('occupancyType', 'DOUBLE');
+    } else if (newPkgId === 'kamakhya-arunachal-2027') {
+      const kmRoute = routes.find((r) => r.code === 'kamakhya-arunachal' || r.packageId === 'kamakhya-arunachal-2027' || r.name.toLowerCase().includes('kamakhya'));
+      const kmDep = departures.find((d) => d.packageId === 'kamakhya-arunachal-2027' || d.batchNumber === 10 || d.name.toLowerCase().includes('kamakhya'));
+      if (kmRoute) {
+        setValue('routeId', kmRoute.id);
+        nextRouteCode = kmRoute.code || 'kamakhya-arunachal';
+      }
+      if (kmDep) setValue('departureId', kmDep.id);
+      setOccupancyType('TWIN');
+      setValue('occupancyType', 'TWIN');
+    } else if (newPkgId === 'ladakh-retreat-2027') {
+      const ldRoute = routes.find((r) => r.code === 'ladakh-retreat' || r.division === 'RETREATS' || r.name.toLowerCase().includes('ladakh'));
+      const ldDep = departures.find((d) => d.division === 'RETREATS' || d.name.toLowerCase().includes('ladakh'));
+      if (ldRoute) {
+        setValue('routeId', ldRoute.id);
+        nextRouteCode = ldRoute.code || 'ladakh-retreat';
+      }
+      if (ldDep) setValue('departureId', ldDep.id);
+      setOccupancyType('DOUBLE');
+      setValue('occupancyType', 'DOUBLE');
+    } else {
+      const klRoute = routes.find((r) => r.routeNumber === 1 || r.code === 'bus-both-ways');
+      const klDep = departures.find((d) => d.batchNumber === 1 || d.packageId === 'kailash-mansarovar-2027');
+      if (klRoute) {
+        setValue('routeId', klRoute.id);
+        nextRouteCode = klRoute.code || 'bus-both-ways';
+      }
+      if (klDep) setValue('departureId', klDep.id);
+      setOccupancyType('DOUBLE');
+      setValue('occupancyType', 'DOUBLE');
+    }
+
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('package', newPkgId);
+    if (nextRouteCode) nextParams.set('route', nextRouteCode);
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  // Recalculate price whenever package, nationality, occupancy, or travellers count changes
   useEffect(() => {
     if (!watchedRouteId) return;
 
@@ -364,6 +492,7 @@ export default function BookingPage() {
           routeId: watchedRouteId,
           passportType: watchedPassportType,
           travellersCount: watchedTravellers.length || 1,
+          occupancyType: occupancyType,
         });
         if (isMounted) {
           setCalculation(calcRes.calculation || calcRes);
@@ -379,7 +508,7 @@ export default function BookingPage() {
     return () => {
       isMounted = false;
     };
-  }, [watchedRouteId, watchedPassportType, watchedTravellers.length]);
+  }, [watchedRouteId, watchedPassportType, watchedTravellers.length, occupancyType]);
 
   // Handle Step Navigations with precise validation
   const goToStep = async (targetStep) => {
@@ -407,7 +536,12 @@ export default function BookingPage() {
       // Step 6: Documents
       setActiveStep(7);
     } else if (activeStep === 7) {
-      // Step 7: Contractual Consents
+      // Step 7: Contractual Consents — require all 5 mandatory declarations to be reviewed AND checked
+      const allReviewed = Object.values(reviewedDeclarations).every(Boolean);
+      if (!allReviewed) {
+        setSubmitError('Please open, read, and review every mandatory declaration document before continuing.');
+        return;
+      }
       const valid = await trigger([
         'consentMasterTerms',
         'consentCancellationPolicy',
@@ -415,7 +549,10 @@ export default function BookingPage() {
         'consentRiskAcknowledgement',
         'consentPrivacyNotice',
       ]);
-      if (valid) setActiveStep(8);
+      if (valid) {
+        setSubmitError('');
+        setActiveStep(8);
+      }
     }
   };
 
@@ -456,15 +593,83 @@ export default function BookingPage() {
       const payload = {
         routeId: formData.routeId,
         departureId: formData.departureId,
+        packageId: selectedPackageId,
+        occupancyType: occupancyType,
         passportType: formData.passportType,
         contactName: formData.contactName,
         contactEmail: formData.contactEmail,
         contactPhone: formData.contactPhone,
-        notes: `Address: ${formData.contactAddress}, ${formData.contactCity}, ${formData.contactState} - ${formData.contactPincode}. Notes: ${formData.notes || 'None'}`,
+        notes: `Address: ${formData.contactAddress}, ${formData.contactCity}, ${formData.contactState} - ${formData.contactPincode}. Package: ${selectedPackageId}. Occupancy: ${occupancyType}. Notes: ${formData.notes || 'None'}`,
         policyAccepted: true,
         paymentMethod: isOfflineSelected ? 'OFFLINE_TEST' : 'ONLINE',
         memberId: currentMember?.id || undefined,
         travellers: formData.travellers,
+        consent: {
+          termsAccepted: Boolean(formData.consentMasterTerms),
+          cancellationAccepted: Boolean(formData.consentCancellationPolicy),
+          scheduleAccepted: Boolean(formData.consentServiceSchedule),
+          riskAcknowledged: Boolean(formData.consentRiskAcknowledgement),
+          privacyConsent: Boolean(formData.consentPrivacyNotice),
+          marketingConsent: Boolean(formData.consentMarketingOptional),
+          publicityConsent: Boolean(formData.consentMediaOptional),
+        },
+        declarationAcceptances: [
+          {
+            documentId: 'TERMS-T1-T35',
+            documentVersion: CONTRACT_METADATA.version,
+            reviewed: Boolean(reviewedDeclarations.terms),
+            reviewedAt: declarationReviewedAt.terms || null,
+            accepted: Boolean(formData.consentMasterTerms),
+            acceptedAt: declarationAcceptedAt.terms || new Date().toISOString(),
+          },
+          {
+            documentId: 'CANCELLATION-C1-C17',
+            documentVersion: CONTRACT_METADATA.version,
+            reviewed: Boolean(reviewedDeclarations.cancellation),
+            reviewedAt: declarationReviewedAt.cancellation || null,
+            accepted: Boolean(formData.consentCancellationPolicy),
+            acceptedAt: declarationAcceptedAt.cancellation || new Date().toISOString(),
+          },
+          {
+            documentId: 'SERVICE-SCHEDULE-ANNEX-A',
+            documentVersion: '2027-V1.0',
+            reviewed: Boolean(reviewedDeclarations.schedule),
+            reviewedAt: declarationReviewedAt.schedule || null,
+            accepted: Boolean(formData.consentServiceSchedule),
+            acceptedAt: declarationAcceptedAt.schedule || new Date().toISOString(),
+          },
+          {
+            documentId: 'SYPL-RISK-2027',
+            documentVersion: riskDeclarationData?.version || CONTRACT_METADATA.version,
+            reviewed: Boolean(reviewedDeclarations.risk),
+            reviewedAt: declarationReviewedAt.risk || null,
+            accepted: Boolean(formData.consentRiskAcknowledgement),
+            acceptedAt: declarationAcceptedAt.risk || riskDeclarationData?.signedAt || new Date().toISOString(),
+          },
+          {
+            documentId: 'PRIVACY-P1-P17',
+            documentVersion: CONTRACT_METADATA.version,
+            reviewed: Boolean(reviewedDeclarations.privacy),
+            reviewedAt: declarationReviewedAt.privacy || null,
+            accepted: Boolean(formData.consentPrivacyNotice),
+            acceptedAt: declarationAcceptedAt.privacy || new Date().toISOString(),
+          },
+        ],
+        ...(riskDeclarationData && {
+          riskDeclaration: {
+            documentRef: riskDeclarationData.documentRef,
+            version: riskDeclarationData.version,
+            pageAgreements: {
+              1: Boolean(riskDeclarationData.pageAgreements?.[1]),
+              2: Boolean(riskDeclarationData.pageAgreements?.[2]),
+              3: Boolean(riskDeclarationData.pageAgreements?.[3]),
+              4: Boolean(riskDeclarationData.pageAgreements?.[4]),
+              5: Boolean(riskDeclarationData.pageAgreements?.[5]),
+            },
+            pageAgreedAt: riskDeclarationData.pageAgreedAt || {},
+            signedAt: riskDeclarationData.signedAt,
+          },
+        }),
       };
 
       const result = await api.createBooking(payload);
@@ -545,12 +750,12 @@ export default function BookingPage() {
 
         // Verify payment authoritatively
         const paymentOrder = orderRes?.order;
-        const finalTxnId = paymentOrder?.orderId || paymentOrder?.gatewayOrderId || `TXN-${Date.now()}`;
+        const finalTxnId = paymentOrder?.orderId || paymentOrder?.gatewayOrderId;
         await api.verifyPayment({
           bookingId: createdBooking.id,
+          orderId: paymentOrder?.orderId,
           transactionId: finalTxnId,
-          paymentMethod: paymentMethod || 'SANDBOX_PAYMENT_GATEWAY',
-          signature: 'simulated_secure_sha256_sig',
+          paymentMethod: paymentMethod || 'MOCK_TEST_GATEWAY',
         });
 
         // 5. Navigate to official payment success page
@@ -700,90 +905,312 @@ export default function BookingPage() {
                       Step 1 of 8
                     </span>
                     <h2 className="font-heading text-xl sm:text-2xl md:text-3xl font-bold text-[#071B3A] mt-1 mb-2">
-                      Choose Pilgrimage Route
+                      Select Pilgrimage Package & Route
                     </h2>
                     <p className="text-slate-600 text-xs sm:text-sm mb-6">
-                      Select one of the three travel options described in the confirmed 2027 Kailash Mansarovar Service Schedule.
+                      Choose from the official 2027 Shloka Yatra sacred pilgrimage departures.
                     </p>
 
-                    {/* Passport Category */}
+                    {/* Package Selection Cards */}
                     <div className="mb-6">
                       <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
-                        Your Passport Category:
+                        1. Select Sacred Pilgrimage:
                       </label>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <label
-                          className={`p-3.5 sm:p-4 rounded-xl border transition-all cursor-pointer flex items-center gap-3 ${watchedPassportType === 'INDIAN' ? 'border-[#2F6FED] bg-blue-50/50' : 'border-slate-200 bg-white'
-                            }`}
-                        >
-                          <input
-                            type="radio"
-                            value="INDIAN"
-                            {...register('passportType')}
-                            className="accent-[#2F6FED]"
-                          />
-                          <span className="font-semibold text-xs sm:text-sm text-[#071B3A]">🇮🇳 Indian Passport (5% GST)</span>
-                        </label>
-
-                        <label
-                          className={`p-3.5 sm:p-4 rounded-xl border transition-all cursor-pointer flex items-center gap-3 ${watchedPassportType === 'FOREIGN' ? 'border-[#2F6FED] bg-blue-50/50' : 'border-slate-200 bg-white'
-                            }`}
-                        >
-                          <input
-                            type="radio"
-                            value="FOREIGN"
-                            {...register('passportType')}
-                            className="accent-[#2F6FED]"
-                          />
-                          <span className="font-semibold text-xs sm:text-sm text-[#071B3A]">🌍 Foreign / NRI Passport (Tibet Permit Included)</span>
-                        </label>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        {ALL_PACKAGES.map((pkg) => {
+                          const isSelected = selectedPackageId === pkg.id;
+                          return (
+                            <div
+                              key={pkg.id}
+                              onClick={() => handlePackageChange(pkg.id)}
+                              className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+                                isSelected
+                                  ? 'border-[#2F6FED] bg-blue-50/60 shadow-md ring-2 ring-[#2F6FED]/30'
+                                  : 'border-slate-200 bg-white hover:border-slate-300'
+                              }`}
+                            >
+                              <div>
+                                <div className="flex items-center justify-between mb-2">
+                                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                    isSelected ? 'bg-[#2F6FED] text-white' : 'bg-slate-100 text-slate-600'
+                                  }`}>
+                                    {pkg.duration}
+                                  </span>
+                                  <span className="text-[10px] text-amber-800 font-bold bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                                    {pkg.badge}
+                                  </span>
+                                </div>
+                                <h4 className="font-heading font-bold text-sm text-[#071B3A] mb-1">
+                                  {pkg.title}
+                                </h4>
+                                <p className="text-xs text-slate-500 line-clamp-2 mb-3">
+                                  {pkg.destination}
+                                </p>
+                              </div>
+                              <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+                                <span className="text-xs font-bold text-[#071B3A]">
+                                  {pkg.startingPriceLabel}
+                                </span>
+                                <input
+                                  type="radio"
+                                  name="packageSelector"
+                                  checked={isSelected}
+                                  onChange={() => handlePackageChange(pkg.id)}
+                                  className="accent-[#2F6FED]"
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
 
-                    {/* Route Cards */}
-                    <div className="flex flex-col gap-4 mb-8">
-                      {routes.map((r) => {
-                        const isSelected = watchedRouteId === r.id;
-                        const isOverland = r.code === 'bus-both-ways';
-                        return (
-                          <div
-                            key={r.id}
-                            onClick={() => setValue('routeId', r.id)}
-                            className={`p-4 sm:p-6 rounded-2xl border transition-all cursor-pointer flex items-start gap-3 sm:gap-4 ${isSelected ? 'border-[#2F6FED] bg-blue-50/40 shadow-md' : 'border-slate-200 bg-white hover:border-slate-300'
+                    {/* KAILASH PACKAGE OPTIONS */}
+                    {selectedPackageId === 'kailash-mansarovar-2027' && (
+                      <div>
+                        {/* Passport Category */}
+                        <div className="mb-6">
+                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+                            2. Your Passport Category:
+                          </label>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <label
+                              className={`p-3.5 sm:p-4 rounded-xl border transition-all cursor-pointer flex items-center gap-3 ${
+                                watchedPassportType === 'INDIAN' ? 'border-[#2F6FED] bg-blue-50/50' : 'border-slate-200 bg-white'
                               }`}
-                          >
-                            <input
-                              type="radio"
-                              value={r.id}
-                              checked={isSelected}
-                              onChange={() => setValue('routeId', r.id)}
-                              className="accent-[#2F6FED] mt-1 shrink-0"
-                            />
-                            <div className="flex-1 min-w-0">
-                              <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1 mb-1">
-                                <div className="flex items-center gap-2">
-                                  {isOverland ? <Bus size={18} className="text-[#2F6FED] shrink-0" /> : <Plane size={18} className="text-[#2F6FED] shrink-0" />}
-                                  <b className="font-heading text-base sm:text-lg text-[#071B3A]">
-                                    Package {r.routeNumber}: {(r.name.split('—')[1] || r.name).replace(/^Option \d+:\s*/, '').replace(/^Package \d+:\s*/, '')}
-                                  </b>
+                            >
+                              <input
+                                type="radio"
+                                value="INDIAN"
+                                {...register('passportType')}
+                                className="accent-[#2F6FED]"
+                              />
+                              <span className="font-semibold text-xs sm:text-sm text-[#071B3A]">🇮🇳 Indian Passport (5% GST)</span>
+                            </label>
+
+                            <label
+                              className={`p-3.5 sm:p-4 rounded-xl border transition-all cursor-pointer flex items-center gap-3 ${
+                                watchedPassportType === 'FOREIGN' ? 'border-[#2F6FED] bg-blue-50/50' : 'border-slate-200 bg-white'
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                value="FOREIGN"
+                                {...register('passportType')}
+                                className="accent-[#2F6FED]"
+                              />
+                              <span className="font-semibold text-xs sm:text-sm text-[#071B3A]">🌍 Foreign / NRI Passport (Tibet Permit Included)</span>
+                            </label>
+                          </div>
+                        </div>
+
+                        {/* Route Cards */}
+                        <div className="mb-8">
+                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+                            3. Choose Travel Approach:
+                          </label>
+                          <div className="flex flex-col gap-4">
+                            {routes
+                              .filter((r) => r.routeNumber <= 3)
+                              .map((r) => {
+                                const isSelected = watchedRouteId === r.id;
+                                const isOverland = r.code === 'bus-both-ways';
+                                return (
+                                  <div
+                                    key={r.id}
+                                    onClick={() => setValue('routeId', r.id)}
+                                    className={`p-4 sm:p-6 rounded-2xl border transition-all cursor-pointer flex items-start gap-3 sm:gap-4 ${
+                                      isSelected ? 'border-[#2F6FED] bg-blue-50/40 shadow-md' : 'border-slate-200 bg-white hover:border-slate-300'
+                                    }`}
+                                  >
+                                    <input
+                                      type="radio"
+                                      value={r.id}
+                                      checked={isSelected}
+                                      onChange={() => setValue('routeId', r.id)}
+                                      className="accent-[#2F6FED] mt-1 shrink-0"
+                                    />
+                                    <div className="flex-1 min-w-0">
+                                      <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1 mb-1">
+                                        <div className="flex items-center gap-2">
+                                          {isOverland ? <Bus size={18} className="text-[#2F6FED] shrink-0" /> : <Plane size={18} className="text-[#2F6FED] shrink-0" />}
+                                          <b className="font-heading text-base sm:text-lg text-[#071B3A]">
+                                            Package {r.routeNumber}: {(r.name.split('—')[1] || r.name).replace(/^Option \d+:\s*/, '').replace(/^Package \d+:\s*/, '')}
+                                          </b>
+                                        </div>
+                                        <span className="text-[#071B3A] font-bold text-base sm:text-lg">
+                                          {watchedPassportType === 'INDIAN'
+                                            ? `₹${(r.pricingTiers?.find((p) => p.passportType === 'INDIAN')?.basePrice || 350000).toLocaleString('en-IN')}`
+                                            : `₹${(r.pricingTiers?.find((p) => p.passportType === 'FOREIGN')?.basePrice || 425000).toLocaleString('en-IN')}`}
+                                        </span>
+                                      </div>
+                                      <p className="text-slate-600 text-xs sm:text-sm mt-1 leading-relaxed">
+                                        {r.description}
+                                      </p>
+                                      <small className="text-[#2F6FED] font-semibold block mt-2 text-xs">
+                                        Duration: {r.durationDays} Days • Travel Mode: {r.travelMode}
+                                      </small>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* DWARAKADHISH & SOMNATH PACKAGE DETAILS */}
+                    {selectedPackageId === 'dwaraka-somnath-2027' && (
+                      <div className="mb-8 p-5 sm:p-6 rounded-2xl bg-amber-50/40 border border-amber-200/80">
+                        <div className="flex items-start gap-3 mb-4">
+                          <Compass className="text-[#8C6010] mt-1 shrink-0" size={24} />
+                          <div>
+                            <h3 className="font-heading font-bold text-base sm:text-lg text-[#071B3A]">
+                              Dwarakadhish & Somnath Yatra 2027 (6 Days / 5 Nights)
+                            </h3>
+                            <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+                              Confirmed Departure: <strong>10th – 15th January 2027</strong> • Jamnagar Airport to Dwarka & Somnath
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs mb-4">
+                          <div className="p-3 bg-white rounded-xl border border-amber-200">
+                            <strong className="block text-[#071B3A] mb-1 font-semibold">🏨 4-Star Accommodations</strong>
+                            <ul className="text-slate-600 space-y-1">
+                              <li>• Dwarka Pride Elite (near Gomti Ghat) – 2 Nights</li>
+                              <li>• Somnath Lords Inn Somnath – 2 Nights</li>
+                              <li>• Jamnagar Lemon Tree – 1 Night</li>
+                            </ul>
+                          </div>
+                          <div className="p-3 bg-white rounded-xl border border-amber-200">
+                            <strong className="block text-[#071B3A] mb-1 font-semibold">✨ Key Inclusions</strong>
+                            <ul className="text-slate-600 space-y-1">
+                              <li>• AC Force Urbania (captain seats) with driver</li>
+                              <li>• Bet Dwarka via Sudarshan Setu Bridge</li>
+                              <li>• Somnath Sound & Light Show tickets included</li>
+                              <li>• Nageshwar Jyotirlinga, Gopi Talav & Shivrajpur Beach</li>
+                            </ul>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between p-3.5 bg-white rounded-xl border border-amber-300">
+                          <div>
+                            <span className="text-xs text-slate-500 block">Package Price (Double Sharing)</span>
+                            <strong className="text-lg font-bold text-[#071B3A]">₹66,000 per person</strong>
+                          </div>
+                          <span className="text-xs font-semibold px-2.5 py-1 rounded bg-amber-100 text-amber-900">
+                            Double Sharing Occupancy
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* KAMAKHYA & ARUNACHAL PACKAGE DETAILS */}
+                    {selectedPackageId === 'kamakhya-arunachal-2027' && (
+                      <div className="mb-8 p-5 sm:p-6 rounded-2xl bg-emerald-50/40 border border-emerald-200/80">
+                        <div className="flex items-start gap-3 mb-4">
+                          <Compass className="text-emerald-800 mt-1 shrink-0" size={24} />
+                          <div>
+                            <h3 className="font-heading font-bold text-base sm:text-lg text-[#071B3A]">
+                              Kamakhya & Arunachal Yatra 2027 (9 Days)
+                            </h3>
+                            <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+                              Confirmed Departure: <strong>20th – 28th February 2027</strong> • Guwahati, Tezpur, Dirang, Tawang & Bumla Pass
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Occupancy Selection */}
+                        <div className="mb-5">
+                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
+                            Select Room Occupancy Type:
+                          </label>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div
+                              onClick={() => {
+                                setOccupancyType('TWIN');
+                                setValue('occupancyType', 'TWIN');
+                              }}
+                              className={`p-3.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
+                                occupancyType === 'TWIN'
+                                  ? 'border-emerald-600 bg-white ring-2 ring-emerald-500/30 shadow-sm'
+                                  : 'border-slate-200 bg-white hover:border-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5">
+                                <input
+                                  type="radio"
+                                  name="occupancyTypeRadio"
+                                  checked={occupancyType === 'TWIN'}
+                                  onChange={() => {
+                                    setOccupancyType('TWIN');
+                                    setValue('occupancyType', 'TWIN');
+                                  }}
+                                  className="accent-emerald-600"
+                                />
+                                <div>
+                                  <strong className="block text-xs sm:text-sm text-[#071B3A]">Twin Sharing Room</strong>
+                                  <span className="text-[11px] text-slate-500">2 Yatris per room</span>
                                 </div>
-                                <span className="text-[#071B3A] font-bold text-base sm:text-lg">
-                                  {watchedPassportType === 'INDIAN'
-                                    ? `₹${(r.pricingTiers?.find((p) => p.passportType === 'INDIAN')?.basePrice || 350000).toLocaleString('en-IN')}`
-                                    : `₹${(r.pricingTiers?.find((p) => p.passportType === 'FOREIGN')?.basePrice || 425000).toLocaleString('en-IN')}`}
-                                </span>
                               </div>
-                              <p className="text-slate-600 text-xs sm:text-sm mt-1 leading-relaxed">
-                                {r.description}
-                              </p>
-                              <small className="text-[#2F6FED] font-semibold block mt-2 text-xs">
-                                Duration: {r.durationDays} Days • Travel Mode: {r.travelMode}
-                              </small>
+                              <strong className="text-emerald-800 text-sm sm:text-base">₹86,000</strong>
+                            </div>
+
+                            <div
+                              onClick={() => {
+                                setOccupancyType('SINGLE');
+                                setValue('occupancyType', 'SINGLE');
+                              }}
+                              className={`p-3.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
+                                occupancyType === 'SINGLE'
+                                  ? 'border-emerald-600 bg-white ring-2 ring-emerald-500/30 shadow-sm'
+                                  : 'border-slate-200 bg-white hover:border-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5">
+                                <input
+                                  type="radio"
+                                  name="occupancyTypeRadio"
+                                  checked={occupancyType === 'SINGLE'}
+                                  onChange={() => {
+                                    setOccupancyType('SINGLE');
+                                    setValue('occupancyType', 'SINGLE');
+                                  }}
+                                  className="accent-emerald-600"
+                                />
+                                <div>
+                                  <strong className="block text-xs sm:text-sm text-[#071B3A]">Single Occupancy Room</strong>
+                                  <span className="text-[11px] text-slate-500">Private room throughout</span>
+                                </div>
+                              </div>
+                              <strong className="text-emerald-800 text-sm sm:text-base">₹1,40,000</strong>
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs mb-3">
+                          <div className="p-3 bg-white rounded-xl border border-emerald-200">
+                            <strong className="block text-[#071B3A] mb-1 font-semibold">🏨 Hotels & Accommodations</strong>
+                            <ul className="text-slate-600 space-y-1">
+                              <li>• Guwahati: Hotel Ratnamouli / Similar</li>
+                              <li>• Tezpur: The Greenwood Hotel / Similar</li>
+                              <li>• Dirang: Pemaling Lords Inn</li>
+                              <li>• Tawang: Hotel Yangzom</li>
+                            </ul>
+                          </div>
+                          <div className="p-3 bg-white rounded-xl border border-emerald-200">
+                            <strong className="block text-[#071B3A] mb-1 font-semibold">✨ Key Highlights Included</strong>
+                            <ul className="text-slate-600 space-y-1">
+                              <li>• Private Local SUV to Bumla Pass (15,200 ft)</li>
+                              <li>• Kamakhya Temple Darshan atop Nilachal Hill</li>
+                              <li>• Chug Valley Farm-to-Table Traditional Meal</li>
+                              <li>• Inner Line Permit (ILP) & Indian Army Bumla Pass clearance</li>
+                            </ul>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     <button
                       type="button"
@@ -806,54 +1233,73 @@ export default function BookingPage() {
                       Choose Departure Batch
                     </h2>
                     <p className="text-slate-600 text-xs sm:text-sm mb-6">
-                      Select one of the eight approved batches for 2027. Four batches coincide with sacred Full Moon at Lake Mansarovar.
+                      {selectedPackageId === 'dwaraka-somnath-2027'
+                        ? 'Confirmed 2027 departure batch for Dwarakadhish & Somnath Yatra.'
+                        : selectedPackageId === 'kamakhya-arunachal-2027'
+                        ? 'Confirmed 2027 departure batch for Kamakhya & Arunachal Yatra.'
+                        : selectedPackageId === 'ladakh-retreat-2027'
+                        ? 'Retreat schedule for Ladakh Retreat.'
+                        : 'Select one of the eight approved batches for 2027. Four batches coincide with sacred Full Moon at Lake Mansarovar.'}
                     </p>
 
                     <div className="flex flex-col gap-3 mb-8">
-                      {departures.map((batch) => {
-                        const isSelected = watchedDepartureId === batch.id;
-                        const available = batch.totalCapacity - batch.bookedSeats;
-                        return (
-                          <div
-                            key={batch.id}
-                            onClick={() => setValue('departureId', batch.id)}
-                            className={`p-3.5 sm:p-5 rounded-xl sm:rounded-2xl border transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isSelected ? 'border-[#2F6FED] bg-blue-50/40 shadow-sm' : 'border-slate-200 bg-white hover:border-slate-300'
-                              }`}
-                          >
-                            <div className="flex items-start sm:items-center gap-3">
-                              <input
-                                type="radio"
-                                value={batch.id}
-                                checked={isSelected}
-                                onChange={() => setValue('departureId', batch.id)}
-                                className="accent-[#2F6FED] mt-1 sm:mt-0 shrink-0"
-                              />
-                              <div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <b className="font-heading text-sm sm:text-base text-[#071B3A]">{batch.name}</b>
-                                  {batch.isFullMoon && (
-                                    <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-blue-100 text-[#2F6FED] border border-blue-200 font-semibold">
-                                      Full Moon
-                                    </span>
-                                  )}
+                      {departures
+                        .filter((batch) => {
+                          if (selectedPackageId === 'dwaraka-somnath-2027') {
+                            return batch.packageId === 'dwaraka-somnath-2027' || batch.batchNumber === 9 || batch.name.toLowerCase().includes('dwaraka');
+                          }
+                          if (selectedPackageId === 'kamakhya-arunachal-2027') {
+                            return batch.packageId === 'kamakhya-arunachal-2027' || batch.batchNumber === 10 || batch.name.toLowerCase().includes('kamakhya');
+                          }
+                          if (selectedPackageId === 'ladakh-retreat-2027') {
+                            return batch.division === 'RETREATS' || batch.name.toLowerCase().includes('ladakh');
+                          }
+                          return batch.packageId === 'kailash-mansarovar-2027' || batch.batchNumber <= 8;
+                        })
+                        .map((batch) => {
+                          const isSelected = watchedDepartureId === batch.id;
+                          const available = batch.totalCapacity - batch.bookedSeats;
+                          return (
+                            <div
+                              key={batch.id}
+                              onClick={() => setValue('departureId', batch.id)}
+                              className={`p-3.5 sm:p-5 rounded-xl sm:rounded-2xl border transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isSelected ? 'border-[#2F6FED] bg-blue-50/40 shadow-sm' : 'border-slate-200 bg-white hover:border-slate-300'
+                                }`}
+                            >
+                              <div className="flex items-start sm:items-center gap-3">
+                                <input
+                                  type="radio"
+                                  value={batch.id}
+                                  checked={isSelected}
+                                  onChange={() => setValue('departureId', batch.id)}
+                                  className="accent-[#2F6FED] mt-1 sm:mt-0 shrink-0"
+                                />
+                                <div>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <b className="font-heading text-sm sm:text-base text-[#071B3A]">{batch.name}</b>
+                                    {batch.isFullMoon && (
+                                      <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-blue-100 text-[#2F6FED] border border-blue-200 font-semibold">
+                                        Full Moon
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="text-xs text-slate-600 block mt-0.5">
+                                    Arrival: {new Date(batch.arrivalDate).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} • Departure: {new Date(batch.departureDate).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+                                  </span>
                                 </div>
-                                <span className="text-xs text-slate-600 block mt-0.5">
-                                  Arrival: {new Date(batch.arrivalDate).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} • Departure: {new Date(batch.departureDate).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+                              </div>
+
+                              <div className="text-left sm:text-right pl-7 sm:pl-0 border-t sm:border-t-0 pt-2 sm:pt-0 border-slate-100">
+                                <span className="text-xs sm:text-sm text-[#2F6FED] font-bold block">
+                                  {batch.totalDays} Days
                                 </span>
+                                <small className="text-slate-500 text-xs">
+                                  {available} seats remaining
+                                </small>
                               </div>
                             </div>
-
-                            <div className="text-left sm:text-right pl-7 sm:pl-0 border-t sm:border-t-0 pt-2 sm:pt-0 border-slate-100">
-                              <span className="text-xs sm:text-sm text-[#2F6FED] font-bold block">
-                                {batch.totalDays} Days
-                              </span>
-                              <small className="text-slate-500 text-xs">
-                                {available} seats remaining
-                              </small>
-                            </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
                     </div>
 
                     <div className="flex flex-col-reverse sm:flex-row gap-3 mt-8 w-full">
@@ -876,14 +1322,14 @@ export default function BookingPage() {
                   </div>
                 )}
 
-                {/* STEP 3: LEAD CONTACT & PERMANENT ADDRESS */}
+                {/* STEP 3: CONTACT & PERMANENT ADDRESS */}
                 {activeStep === 3 && (
                   <div>
                     <span className="text-xs uppercase tracking-wider text-[#2F6FED] font-bold">
                       Step 3 of 8
                     </span>
                     <h2 className="font-heading text-xl sm:text-2xl md:text-3xl font-bold text-[#071B3A] mt-1 mb-2">
-                      Lead Contact & Address
+                      Contact & Address
                     </h2>
                     <p className="text-slate-600 text-xs sm:text-sm mb-6">
                       Official contact details required for Tibet Travel Permit dispatch, travel insurance registration, and tax receipts.
@@ -1408,69 +1854,137 @@ export default function BookingPage() {
                       Annex B: Affirmative Contractual Acceptance
                     </h2>
                     <p className="text-slate-600 text-xs sm:text-sm mb-6">
-                      Per legal standards, each document requires separate affirmative consent. Checkboxes are unchecked by default. Version: <code>{CONTRACT_METADATA.version}</code>.
+                      Per legal standards, each document requires separate affirmative consent. Checkboxes are unchecked by default.
                     </p>
 
                     <div className="flex flex-col gap-3.5 mb-6">
                       {/* 1. Master Terms */}
-                      <label
-                        className={`p-3.5 sm:p-4 rounded-xl border flex items-start gap-3 cursor-pointer transition-colors ${errors.consentMasterTerms ? 'bg-red-50 border-red-300' : 'bg-slate-50 border-slate-200'
-                          }`}
-                      >
-                        <input
-                          type="checkbox"
-                          {...register('consentMasterTerms')}
-                          className="accent-[#2F6FED] mt-0.5 w-4 h-4 shrink-0"
-                        />
-                        <span className="text-xs sm:text-sm text-[#071B3A] leading-relaxed break-words">
-                          <strong>Mandatory:</strong> I have read, understood, and affirmatively accept the complete <Link to="/terms" target="_blank" className="text-[#2F6FED] underline font-semibold">Terms & Conditions (T1–T35)</Link> of Shloka Yatra Private Limited.
-                        </span>
-                      </label>
-                      {errors.consentMasterTerms && <p className="text-red-500 text-xs -mt-2 ml-7">{errors.consentMasterTerms.message}</p>}
+                      <div className={`p-4 rounded-xl border transition-all ${reviewedDeclarations.terms && watch('consentMasterTerms') ? 'bg-emerald-50/70 border-emerald-300' : 'bg-slate-50 border-slate-200'}`}>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+                          <div>
+                            <div className="flex items-center gap-2 mb-1">
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#071B3A] text-amber-300 font-mono">TERMS-T1-T35</span>
+                              <span className={`text-[11px] font-semibold ${reviewedDeclarations.terms ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                {reviewedDeclarations.terms ? '✓ Document Reviewed' : 'Pending Review'}
+                              </span>
+                            </div>
+                            <h4 className="text-sm font-bold text-[#071B3A]">Master Terms & Conditions (T1–T35)</h4>
+                            <p className="text-xs text-slate-600 mt-0.5">Contracting terms, eligibility, payment schedule, and participant obligations.</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setActiveReviewDoc('terms')}
+                            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${reviewedDeclarations.terms ? 'bg-emerald-700 text-white hover:bg-emerald-800' : 'bg-[#071B3A] text-amber-300 hover:bg-slate-900'}`}
+                          >
+                            <FileText size={14} />
+                            <span>{reviewedDeclarations.terms ? 'View Terms Again' : 'Open & Review Declaration →'}</span>
+                          </button>
+                        </div>
+                        <label className={`p-3 rounded-lg border flex items-start gap-3 transition-colors ${!reviewedDeclarations.terms ? 'opacity-60 cursor-not-allowed bg-white/60 border-slate-200' : errors.consentMasterTerms ? 'bg-red-50 border-red-300 cursor-pointer' : 'bg-white border-slate-200 cursor-pointer'}`}>
+                          <input
+                            type="checkbox"
+                            disabled={!reviewedDeclarations.terms}
+                            {...register('consentMasterTerms', {
+                              onChange: (e) => setDeclarationAcceptedAt((p) => ({ ...p, terms: e.target.checked ? new Date().toISOString() : null })),
+                            })}
+                            className="accent-[#2F6FED] mt-0.5 w-4 h-4 shrink-0"
+                          />
+                          <span className="text-xs sm:text-sm text-[#071B3A] leading-relaxed break-words">
+                            <strong>Mandatory:</strong> I have read, understood, and affirmatively accept the complete Terms & Conditions (T1–T35) of Shloka Yatra Private Limited.
+                            {!reviewedDeclarations.terms && <span className="block text-[11px] text-amber-700 mt-0.5">Open & review the declaration above to enable this checkbox.</span>}
+                          </span>
+                        </label>
+                      </div>
+                      {errors.consentMasterTerms && <p className="text-red-500 text-xs -mt-2 ml-4">{errors.consentMasterTerms.message}</p>}
 
                       {/* 2. Cancellation Policy */}
-                      <label
-                        className={`p-3.5 sm:p-4 rounded-xl border flex items-start gap-3 cursor-pointer transition-colors ${errors.consentCancellationPolicy ? 'bg-red-50 border-red-300' : 'bg-slate-50 border-slate-200'
-                          }`}
-                      >
-                        <input
-                          type="checkbox"
-                          {...register('consentCancellationPolicy')}
-                          className="accent-[#2F6FED] mt-0.5 w-4 h-4 shrink-0"
-                        />
-                        <span className="text-xs sm:text-sm text-[#071B3A] leading-relaxed break-words">
-                          <strong>Mandatory:</strong> I accept the <Link to="/cancellation-policy" target="_blank" className="text-[#2F6FED] underline font-semibold">Cancellation, Refund & Force Majeure Policy (C1–C17)</Link>, including the voluntary cancellation fee slabs (25% / 50% / 75% / 100%) and the single refund formula without double deductions.
-                        </span>
-                      </label>
-                      {errors.consentCancellationPolicy && <p className="text-red-500 text-xs -mt-2 ml-7">{errors.consentCancellationPolicy.message}</p>}
+                      <div className={`p-4 rounded-xl border transition-all ${reviewedDeclarations.cancellation && watch('consentCancellationPolicy') ? 'bg-emerald-50/70 border-emerald-300' : 'bg-slate-50 border-slate-200'}`}>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+                          <div>
+                            <div className="flex items-center gap-2 mb-1">
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#071B3A] text-amber-300 font-mono">CANCEL-C1-C17</span>
+                              <span className={`text-[11px] font-semibold ${reviewedDeclarations.cancellation ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                {reviewedDeclarations.cancellation ? '✓ Document Reviewed' : 'Pending Review'}
+                              </span>
+                            </div>
+                            <h4 className="text-sm font-bold text-[#071B3A]">Cancellation, Refund & Force Majeure Policy (C1–C17)</h4>
+                            <p className="text-xs text-slate-600 mt-0.5">Voluntary cancellation fee slabs (25% / 50% / 75% / 100%) and single refund formula.</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setActiveReviewDoc('cancellation')}
+                            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${reviewedDeclarations.cancellation ? 'bg-emerald-700 text-white hover:bg-emerald-800' : 'bg-[#071B3A] text-amber-300 hover:bg-slate-900'}`}
+                          >
+                            <FileText size={14} />
+                            <span>{reviewedDeclarations.cancellation ? 'View Policy Again' : 'Open & Review Declaration →'}</span>
+                          </button>
+                        </div>
+                        <label className={`p-3 rounded-lg border flex items-start gap-3 transition-colors ${!reviewedDeclarations.cancellation ? 'opacity-60 cursor-not-allowed bg-white/60 border-slate-200' : errors.consentCancellationPolicy ? 'bg-red-50 border-red-300 cursor-pointer' : 'bg-white border-slate-200 cursor-pointer'}`}>
+                          <input
+                            type="checkbox"
+                            disabled={!reviewedDeclarations.cancellation}
+                            {...register('consentCancellationPolicy', {
+                              onChange: (e) => setDeclarationAcceptedAt((p) => ({ ...p, cancellation: e.target.checked ? new Date().toISOString() : null })),
+                            })}
+                            className="accent-[#2F6FED] mt-0.5 w-4 h-4 shrink-0"
+                          />
+                          <span className="text-xs sm:text-sm text-[#071B3A] leading-relaxed break-words">
+                            <strong>Mandatory:</strong> I accept the Cancellation, Refund & Force Majeure Policy (C1–C17), including the voluntary cancellation fee slabs (25% / 50% / 75% / 100%) and the single refund formula without double deductions.
+                            {!reviewedDeclarations.cancellation && <span className="block text-[11px] text-amber-700 mt-0.5">Open & review the declaration above to enable this checkbox.</span>}
+                          </span>
+                        </label>
+                      </div>
+                      {errors.consentCancellationPolicy && <p className="text-red-500 text-xs -mt-2 ml-4">{errors.consentCancellationPolicy.message}</p>}
 
                       {/* 3. Service Schedule */}
-                      <label
-                        className={`p-3.5 sm:p-4 rounded-xl border flex items-start gap-3 cursor-pointer transition-colors ${errors.consentServiceSchedule ? 'bg-red-50 border-red-300' : 'bg-slate-50 border-slate-200'
-                          }`}
-                      >
-                        <input
-                          type="checkbox"
-                          {...register('consentServiceSchedule')}
-                          className="accent-[#2F6FED] mt-0.5 w-4 h-4 shrink-0"
-                        />
-                        <span className="text-xs sm:text-sm text-[#071B3A] leading-relaxed break-words">
-                          <strong>Mandatory:</strong> I have received and agreed to the personalized <Link to="/service-schedule" target="_blank" className="text-[#2F6FED] underline font-semibold">Package Service Schedule (Annex A)</Link> detailing route sectors, hotel standards, satvik meals, and inclusions.
-                        </span>
-                      </label>
-                      {errors.consentServiceSchedule && <p className="text-red-500 text-xs -mt-2 ml-7">{errors.consentServiceSchedule.message}</p>}
+                      <div className={`p-4 rounded-xl border transition-all ${reviewedDeclarations.schedule && watch('consentServiceSchedule') ? 'bg-emerald-50/70 border-emerald-300' : 'bg-slate-50 border-slate-200'}`}>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+                          <div>
+                            <div className="flex items-center gap-2 mb-1">
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#071B3A] text-amber-300 font-mono">ANNEX-A-2027</span>
+                              <span className={`text-[11px] font-semibold ${reviewedDeclarations.schedule ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                {reviewedDeclarations.schedule ? '✓ Document Reviewed' : 'Pending Review'}
+                              </span>
+                            </div>
+                            <h4 className="text-sm font-bold text-[#071B3A]">Package Service Schedule (Annex A)</h4>
+                            <p className="text-xs text-slate-600 mt-0.5">Route sectors, hotel standards, satvik meals, and confirmed inclusions.</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setActiveReviewDoc('schedule')}
+                            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${reviewedDeclarations.schedule ? 'bg-emerald-700 text-white hover:bg-emerald-800' : 'bg-[#071B3A] text-amber-300 hover:bg-slate-900'}`}
+                          >
+                            <FileText size={14} />
+                            <span>{reviewedDeclarations.schedule ? 'View Schedule Again' : 'Open & Review Declaration →'}</span>
+                          </button>
+                        </div>
+                        <label className={`p-3 rounded-lg border flex items-start gap-3 transition-colors ${!reviewedDeclarations.schedule ? 'opacity-60 cursor-not-allowed bg-white/60 border-slate-200' : errors.consentServiceSchedule ? 'bg-red-50 border-red-300 cursor-pointer' : 'bg-white border-slate-200 cursor-pointer'}`}>
+                          <input
+                            type="checkbox"
+                            disabled={!reviewedDeclarations.schedule}
+                            {...register('consentServiceSchedule', {
+                              onChange: (e) => setDeclarationAcceptedAt((p) => ({ ...p, schedule: e.target.checked ? new Date().toISOString() : null })),
+                            })}
+                            className="accent-[#2F6FED] mt-0.5 w-4 h-4 shrink-0"
+                          />
+                          <span className="text-xs sm:text-sm text-[#071B3A] leading-relaxed break-words">
+                            <strong>Mandatory:</strong> I have received and agreed to the personalized Package Service Schedule (Annex A) detailing route sectors, hotel standards, satvik meals, and inclusions.
+                            {!reviewedDeclarations.schedule && <span className="block text-[11px] text-amber-700 mt-0.5">Open & review the declaration above to enable this checkbox.</span>}
+                          </span>
+                        </label>
+                      </div>
+                      {errors.consentServiceSchedule && <p className="text-red-500 text-xs -mt-2 ml-4">{errors.consentServiceSchedule.message}</p>}
 
                       {/* 4. Risk Acknowledgement & Official Document SYPL-RISK-2027 */}
-                      <div className={`p-4 rounded-xl border transition-all ${riskDeclarationData ? 'bg-emerald-50/70 border-emerald-300' : 'bg-amber-50/60 border-amber-300'
-                        }`}>
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className={`p-4 rounded-xl border transition-all ${reviewedDeclarations.risk && watch('consentRiskAcknowledgement') ? 'bg-emerald-50/70 border-emerald-300' : 'bg-amber-50/60 border-amber-300'}`}>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
                           <div>
                             <div className="flex items-center gap-2 mb-1">
                               <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#071B3A] text-amber-300 font-mono">
                                 SYPL-RISK-2027
                               </span>
-                              <span className="text-[10px] font-semibold text-slate-500">
-                                Draft 1.0 – 23 Nov 2026
+                              <span className={`text-[11px] font-semibold ${reviewedDeclarations.risk ? 'text-emerald-700' : 'text-amber-800'}`}>
+                                {reviewedDeclarations.risk ? '✓ Declaration Reviewed & Signed' : 'Pending Review'}
                               </span>
                             </div>
                             <h4 className="text-sm font-bold text-[#071B3A]">
@@ -1478,54 +1992,81 @@ export default function BookingPage() {
                             </h4>
                             <p className="text-xs text-slate-600 mt-0.5">
                               {riskDeclarationData
-                                ? `Signed by ${riskDeclarationData.signerName} (5/5 page initials recorded, 8 direct acknowledgements confirmed)`
-                                : 'Official document requires initialing each page (Pages 1 to 5), Section 8 direct acknowledgements, and participant signature.'}
+                                ? `Signed by ${riskDeclarationData.signerName} — please confirm your agreement checkbox below.`
+                                : 'Official document requires reviewing the declaration, Section 8 acknowledgements, and participant agreement.'}
                             </p>
                           </div>
                           <button
                             type="button"
                             onClick={() => setIsRiskModalOpen(true)}
-                            className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1.5 ${riskDeclarationData
+                            className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${reviewedDeclarations.risk
                                 ? 'bg-emerald-700 text-white hover:bg-emerald-800'
                                 : 'bg-[#071B3A] text-amber-300 hover:bg-slate-900 border border-amber-500/40 shadow-sm'
                               }`}
                           >
                             <ShieldCheck size={14} />
-                            <span>{riskDeclarationData ? 'Review Signed Declaration' : 'Open & Sign Declaration →'}</span>
+                            <span>{reviewedDeclarations.risk ? 'Review Signed Declaration' : 'Open & Review Declaration →'}</span>
                           </button>
                         </div>
+                        <label
+                          className={`p-3 rounded-lg border flex items-start gap-3 transition-colors ${!reviewedDeclarations.risk ? 'opacity-60 cursor-not-allowed bg-white/60 border-slate-200' : errors.consentRiskAcknowledgement ? 'bg-red-50 border-red-300 cursor-pointer' : 'bg-white border-slate-200 cursor-pointer'}`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={!reviewedDeclarations.risk}
+                            {...register('consentRiskAcknowledgement', {
+                              onChange: (e) => setDeclarationAcceptedAt((p) => ({ ...p, risk: e.target.checked ? new Date().toISOString() : null })),
+                            })}
+                            className="accent-[#2F6FED] mt-0.5 w-4 h-4 shrink-0"
+                          />
+                          <span className="text-xs sm:text-sm text-[#071B3A] leading-relaxed break-words">
+                            <strong>Mandatory:</strong> I accept the High-Altitude Risk Acknowledgement & Emergency Medical Authorisation (R1–R12 / SYPL-RISK-2027), agreeing to voluntary assumption of high-altitude risks, medical proxies, and terms.
+                            {!reviewedDeclarations.risk && <span className="block text-[11px] text-amber-800 mt-0.5">Open & review SYPL-RISK-2027 above to enable this checkbox.</span>}
+                          </span>
+                        </label>
                       </div>
-
-                      <label
-                        className={`p-3.5 sm:p-4 rounded-xl border flex items-start gap-3 cursor-pointer transition-colors ${errors.consentRiskAcknowledgement ? 'bg-red-50 border-red-300' : 'bg-slate-50 border-slate-200'
-                          }`}
-                      >
-                        <input
-                          type="checkbox"
-                          {...register('consentRiskAcknowledgement')}
-                          className="accent-[#2F6FED] mt-0.5 w-4 h-4 shrink-0"
-                        />
-                        <span className="text-xs sm:text-sm text-[#071B3A] leading-relaxed break-words">
-                          <strong>Mandatory:</strong> I accept the <Link to="/risk-acknowledgement" target="_blank" className="text-[#2F6FED] underline font-semibold">High-Altitude Risk Acknowledgement & Emergency Medical Authorisation (R1–R12 / SYPL-RISK-2027)</Link>, agreeing to voluntary assumption of high-altitude risks, medical proxies, and terms.
-                        </span>
-                      </label>
-                      {errors.consentRiskAcknowledgement && <p className="text-red-500 text-xs -mt-2 ml-7">{errors.consentRiskAcknowledgement.message}</p>}
+                      {errors.consentRiskAcknowledgement && <p className="text-red-500 text-xs -mt-2 ml-4">{errors.consentRiskAcknowledgement.message}</p>}
 
                       {/* 5. Privacy Notice */}
-                      <label
-                        className={`p-3.5 sm:p-4 rounded-xl border flex items-start gap-3 cursor-pointer transition-colors ${errors.consentPrivacyNotice ? 'bg-red-50 border-red-300' : 'bg-slate-50 border-slate-200'
-                          }`}
-                      >
-                        <input
-                          type="checkbox"
-                          {...register('consentPrivacyNotice')}
-                          className="accent-[#2F6FED] mt-0.5 w-4 h-4 shrink-0"
-                        />
-                        <span className="text-xs sm:text-sm text-[#071B3A] leading-relaxed break-words">
-                          <strong>Mandatory:</strong> I acknowledge receipt of the <Link to="/privacy-policy" target="_blank" className="text-[#2F6FED] underline font-semibold">Privacy & Data Protection Notice (P1–P17)</Link> for passport and permit compliance.
-                        </span>
-                      </label>
-                      {errors.consentPrivacyNotice && <p className="text-red-500 text-xs -mt-2 ml-7">{errors.consentPrivacyNotice.message}</p>}
+                      <div className={`p-4 rounded-xl border transition-all ${reviewedDeclarations.privacy && watch('consentPrivacyNotice') ? 'bg-emerald-50/70 border-emerald-300' : 'bg-slate-50 border-slate-200'}`}>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+                          <div>
+                            <div className="flex items-center gap-2 mb-1">
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#071B3A] text-amber-300 font-mono">PRIVACY-P1-P17</span>
+                              <span className={`text-[11px] font-semibold ${reviewedDeclarations.privacy ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                {reviewedDeclarations.privacy ? '✓ Document Reviewed' : 'Pending Review'}
+                              </span>
+                            </div>
+                            <h4 className="text-sm font-bold text-[#071B3A]">Privacy & Data Protection Notice (P1–P17)</h4>
+                            <p className="text-xs text-slate-600 mt-0.5">Passport, visa, permit data handling, retention, and statutory privacy rights.</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setActiveReviewDoc('privacy')}
+                            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${reviewedDeclarations.privacy ? 'bg-emerald-700 text-white hover:bg-emerald-800' : 'bg-[#071B3A] text-amber-300 hover:bg-slate-900'}`}
+                          >
+                            <FileText size={14} />
+                            <span>{reviewedDeclarations.privacy ? 'View Notice Again' : 'Open & Review Declaration →'}</span>
+                          </button>
+                        </div>
+                        <label
+                          className={`p-3 rounded-lg border flex items-start gap-3 transition-colors ${!reviewedDeclarations.privacy ? 'opacity-60 cursor-not-allowed bg-white/60 border-slate-200' : errors.consentPrivacyNotice ? 'bg-red-50 border-red-300 cursor-pointer' : 'bg-white border-slate-200 cursor-pointer'}`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={!reviewedDeclarations.privacy}
+                            {...register('consentPrivacyNotice', {
+                              onChange: (e) => setDeclarationAcceptedAt((p) => ({ ...p, privacy: e.target.checked ? new Date().toISOString() : null })),
+                            })}
+                            className="accent-[#2F6FED] mt-0.5 w-4 h-4 shrink-0"
+                          />
+                          <span className="text-xs sm:text-sm text-[#071B3A] leading-relaxed break-words">
+                            <strong>Mandatory:</strong> I acknowledge receipt of the Privacy & Data Protection Notice (P1–P17) for passport and permit compliance.
+                            {!reviewedDeclarations.privacy && <span className="block text-[11px] text-amber-700 mt-0.5">Open & review the declaration above to enable this checkbox.</span>}
+                          </span>
+                        </label>
+                      </div>
+                      {errors.consentPrivacyNotice && <p className="text-red-500 text-xs -mt-2 ml-4">{errors.consentPrivacyNotice.message}</p>}
 
                       {/* Optional Consents */}
                       <div className="bg-slate-100 p-4 rounded-xl mt-1">
@@ -1556,9 +2097,21 @@ export default function BookingPage() {
                       <button
                         type="button"
                         onClick={() => goToStep(8)}
-                        className="w-full sm:flex-1 py-3.5 px-6 rounded-xl bg-[#2F6FED] hover:bg-blue-600 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-md min-h-[48px] cursor-pointer"
+                        disabled={
+                          !reviewedDeclarations.terms ||
+                          !reviewedDeclarations.cancellation ||
+                          !reviewedDeclarations.schedule ||
+                          !reviewedDeclarations.risk ||
+                          !reviewedDeclarations.privacy ||
+                          !watch('consentMasterTerms') ||
+                          !watch('consentCancellationPolicy') ||
+                          !watch('consentServiceSchedule') ||
+                          !watch('consentRiskAcknowledgement') ||
+                          !watch('consentPrivacyNotice')
+                        }
+                        className="w-full sm:flex-1 py-3.5 px-6 rounded-xl bg-[#2F6FED] hover:bg-blue-600 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-md min-h-[48px] cursor-pointer transition-colors"
                       >
-                        <span>Proceed to Payment Simulator</span>
+                        <span>Continue to Payment</span>
                         <ArrowRight size={17} />
                       </button>
                     </div>
@@ -1889,9 +2442,12 @@ export default function BookingPage() {
                   </span>
                 </div>
 
-                <h3 style={{ fontSize: '1.4rem', marginBottom: '20px', color: '#FFFFFF' }}>
+                <h3 style={{ fontSize: '1.4rem', marginBottom: '4px', color: '#FFFFFF' }}>
                   Pilgrimage Quotation
                 </h3>
+                <p style={{ color: '#8CA8CC', fontSize: '0.82rem', marginBottom: '16px' }}>
+                  {ALL_PACKAGES.find((p) => p.id === selectedPackageId)?.shortTitle || 'Kailash Mansarovar'} {selectedPackageId === 'kamakhya-arunachal-2027' ? `(${occupancyType === 'SINGLE' ? 'Single Room' : 'Twin Sharing'})` : ''}
+                </p>
 
                 {calculating ? (
                   <p style={{ color: '#D9E2EF', fontSize: '0.88rem' }}>Updating calculation with server...</p>
@@ -1979,10 +2535,107 @@ export default function BookingPage() {
         initialData={riskDeclarationData}
         onDeclarationSigned={(signedData) => {
           setRiskDeclarationData(signedData);
-          setValue('consentRiskAcknowledgement', true);
+          setReviewedDeclarations((prev) => ({ ...prev, risk: true }));
+          setDeclarationReviewedAt((prev) => ({ ...prev, risk: new Date().toISOString() }));
           setIsRiskModalOpen(false);
         }}
       />
+
+      {/* Readable Policy & Declaration Review Modal */}
+      {activeReviewDoc && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl max-w-3xl w-full max-h-[88vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="px-6 py-4 bg-[#071B3A] text-white flex items-center justify-between gap-3">
+              <div>
+                <span className="text-[11px] font-mono uppercase tracking-wider text-amber-300 block">
+                  {activeReviewDoc === 'terms'
+                    ? 'TERMS-T1-T35'
+                    : activeReviewDoc === 'cancellation'
+                    ? 'CANCEL-C1-C17'
+                    : activeReviewDoc === 'schedule'
+                    ? 'ANNEX-A-2027'
+                    : 'PRIVACY-P1-P17'}
+                </span>
+                <h3 className="font-heading text-lg font-bold">
+                  {activeReviewDoc === 'terms'
+                    ? 'Master Terms & Conditions (T1–T35)'
+                    : activeReviewDoc === 'cancellation'
+                    ? 'Cancellation, Refund & Force Majeure Policy (C1–C17)'
+                    : activeReviewDoc === 'schedule'
+                    ? 'Package Service Schedule (Annex A)'
+                    : 'Privacy & Data Protection Notice (P1–P17)'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveReviewDoc(null)}
+                className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                aria-label="Close document"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5 text-sm text-slate-700 leading-relaxed">
+              {activeReviewDoc === 'schedule' ? (
+                <div className="space-y-4">
+                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                    <h4 className="font-bold text-[#071B3A] mb-2">Selected Pilgrimage Schedule Summary</h4>
+                    <p><strong>Package / Route:</strong> {selectedRoute?.name || 'Kailash Mansarovar Parikrama 2027'}</p>
+                    <p><strong>Departure Batch:</strong> {selectedDeparture?.name || '2027 Batch'}</p>
+                    <p><strong>Passport Category:</strong> {watch('passportType')}</p>
+                    <p><strong>Occupancy:</strong> {occupancyType}</p>
+                  </div>
+                  <p>
+                    Services included are strictly those specified in your confirmed Package Service Schedule: ground/air sectors per your selected option, specified accommodation, satvik vegetarian meals, Tibetan/Chinese pilgrimage permit coordination, and accompanying medical/guide support.
+                  </p>
+                </div>
+              ) : (
+                (activeReviewDoc === 'terms'
+                  ? MASTER_TERMS
+                  : activeReviewDoc === 'cancellation'
+                  ? CANCELLATION_POLICY
+                  : PRIVACY_POLICY
+                ).map((clause) => (
+                  <div key={clause.id} className="pb-4 border-b border-slate-100 last:border-b-0">
+                    <h4 className="font-bold text-[#071B3A] mb-1.5">
+                      {clause.id}. {clause.title}
+                    </h4>
+                    <p className="whitespace-pre-line text-slate-700">{clause.body}</p>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3">
+              <p className="text-xs text-slate-500">
+                Closing without confirming leaves this declaration unreviewed.
+              </p>
+              <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
+                <button
+                  type="button"
+                  onClick={() => setActiveReviewDoc(null)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 hover:bg-white text-xs font-semibold cursor-pointer"
+                >
+                  Close Without Confirming
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const key = activeReviewDoc;
+                    setReviewedDeclarations((prev) => ({ ...prev, [key]: true }));
+                    setDeclarationReviewedAt((prev) => ({ ...prev, [key]: new Date().toISOString() }));
+                    setActiveReviewDoc(null);
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-[#071B3A] hover:bg-slate-900 text-amber-300 text-xs font-bold cursor-pointer"
+                >
+                  I Have Read & Reviewed This Document
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

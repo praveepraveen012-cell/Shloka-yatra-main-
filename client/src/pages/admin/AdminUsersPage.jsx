@@ -75,20 +75,20 @@ export default function AdminUsersPage() {
     >
       <div className="space-y-6 font-body">
         {statusMsg && (
-          <div className="bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 px-4 py-3 rounded-xl text-xs flex items-center gap-2">
-            <CheckCircle size={16} className="text-emerald-400 shrink-0" />
+          <div className="bg-emerald-500/20 border border-emerald-500/40 text-emerald-800 px-4 py-3 rounded-xl text-[14px] flex items-center gap-2">
+            <CheckCircle size={16} className="text-emerald-700 shrink-0" />
             <span>{statusMsg}</span>
           </div>
         )}
 
         {/* Action Header */}
-        <div className="flex items-center justify-between bg-[#071B3A] p-4 rounded-2xl border border-[#D9E2EF]/15">
-          <div className="text-xs text-[#8CA8CC]">
-            Strict RBAC: <strong className="text-white">SUPER_ADMIN, ADMIN, FINANCE, TRAVEL_OPS, SUPPORT</strong>
+        <div className="flex items-center justify-between bg-white p-4 rounded-2xl border border-[#E2E5E9]">
+          <div className="text-[14px] text-[#555555]">
+            Strict RBAC: <strong className="text-[#111111]">SUPER_ADMIN, ADMIN, FINANCE, TRAVEL_OPS, SUPPORT</strong>
           </div>
           <button
             onClick={() => setModalOpen(true)}
-            className="px-4 py-2 bg-[#2F6FED] hover:bg-[#2557c4] text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer shadow-md"
+            className="px-4 py-2 bg-[#2F6FED] hover:bg-[#2557c4] text-white text-[14px] font-semibold rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer shadow-md"
           >
             <Plus size={14} />
             <span>Create Staff Account</span>
@@ -96,11 +96,11 @@ export default function AdminUsersPage() {
         </div>
 
         {/* Users Table */}
-        <div className="bg-[#071B3A] border border-[#D9E2EF]/15 rounded-2xl overflow-hidden shadow-xl">
+        <div className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden shadow-xl">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full text-left text-[14px] border-collapse">
               <thead>
-                <tr className="bg-[#041329] text-[#8CA8CC] uppercase font-semibold border-b border-[#D9E2EF]/15">
+                <tr className="bg-[#F8F9FA] text-[#555555] uppercase font-semibold border-b border-[#E2E5E9]">
                   <th className="py-3 px-4">Staff Member</th>
                   <th className="py-3 px-4">Email</th>
                   <th className="py-3 px-4">Phone</th>
@@ -108,26 +108,26 @@ export default function AdminUsersPage() {
                   <th className="py-3 px-4 text-right">Created</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/5">
+              <tbody className="divide-y divide-[#E2E5E9]">
                 {users.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="text-center py-10 text-[#8CA8CC]">
+                    <td colSpan={5} className="text-center py-10 text-[#555555]">
                       {loading ? 'Loading staff accounts...' : 'No staff accounts found.'}
                     </td>
                   </tr>
                 ) : (
                   users.map((u) => (
-                    <tr key={u.id} className="hover:bg-white/5 transition-colors">
+                    <tr key={u.id} className="hover:bg-[#F8F9FA] transition-colors">
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-white">{u.name}</div>
+                        <div className="font-semibold text-[#111111]">{u.name}</div>
                       </td>
-                      <td className="py-3 px-4 text-[#D9E2EF] font-mono">{u.email}</td>
-                      <td className="py-3 px-4 text-[#8CA8CC]">{u.phone || '—'}</td>
+                      <td className="py-3 px-4 text-[#333333] font-mono">{u.email}</td>
+                      <td className="py-3 px-4 text-[#555555]">{u.phone || '—'}</td>
                       <td className="py-3 px-4">
                         <select
                           value={u.role}
                           onChange={(e) => handleRoleChange(u.id, e.target.value)}
-                          className="bg-[#041329] border border-[#D9E2EF]/20 text-white rounded-lg px-2.5 py-1 text-xs outline-none cursor-pointer"
+                          className="bg-[#F8F9FA] border border-[#E2E5E9] text-[#111111] rounded-lg px-2.5 py-1 text-[14px] outline-none cursor-pointer"
                         >
                           <option value="SUPER_ADMIN">SUPER_ADMIN</option>
                           <option value="ADMIN">ADMIN</option>
@@ -137,7 +137,7 @@ export default function AdminUsersPage() {
                           <option value="CONTENT_MANAGER">CONTENT_MANAGER</option>
                         </select>
                       </td>
-                      <td className="py-3 px-4 text-right text-[#8CA8CC]">
+                      <td className="py-3 px-4 text-right text-[#555555]">
                         {new Date(u.createdAt).toLocaleDateString()}
                       </td>
                     </tr>
@@ -154,60 +154,60 @@ export default function AdminUsersPage() {
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50 backdrop-blur-xs">
           <form
             onSubmit={handleCreateUser}
-            className="bg-[#071B3A] border border-[#D9E2EF]/20 rounded-2xl max-w-md w-full p-6 space-y-4"
+            className="bg-white border border-[#E2E5E9] rounded-2xl max-w-md w-full p-6 space-y-4"
           >
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+            <div className="flex items-center justify-between border-b border-[#E2E5E9] pb-3">
               <div className="flex items-center gap-2 text-[#2F6FED]">
                 <UserCog size={20} />
-                <h3 className="font-heading font-bold text-base text-white">Create Staff Member</h3>
+                <h3 className="font-heading font-bold text-base text-[#111111]">Create Staff Member</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="text-[#8CA8CC] hover:text-white p-1"
+                className="text-[#555555] hover:text-[#111111] p-1"
               >
                 ✕
               </button>
             </div>
 
             <div>
-              <label className="block text-[#8CA8CC] text-xs font-semibold mb-1">Full Legal Name *</label>
+              <label className="block text-[#555555] text-[14px] font-semibold mb-1">Full Legal Name *</label>
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
-                className="w-full bg-[#041329] border border-[#D9E2EF]/20 text-white rounded-lg p-2.5 text-xs outline-none focus:border-[#2F6FED]"
+                className="w-full bg-[#F8F9FA] border border-[#E2E5E9] text-[#111111] rounded-lg p-2.5 text-[14px] outline-none focus:border-[#2F6FED]"
               />
             </div>
 
             <div>
-              <label className="block text-[#8CA8CC] text-xs font-semibold mb-1">Official Email Address *</label>
+              <label className="block text-[#555555] text-[14px] font-semibold mb-1">Official Email Address *</label>
               <input
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
-                className="w-full bg-[#041329] border border-[#D9E2EF]/20 text-white rounded-lg p-2.5 text-xs outline-none focus:border-[#2F6FED]"
+                className="w-full bg-[#F8F9FA] border border-[#E2E5E9] text-[#111111] rounded-lg p-2.5 text-[14px] outline-none focus:border-[#2F6FED]"
               />
             </div>
 
             <div>
-              <label className="block text-[#8CA8CC] text-xs font-semibold mb-1">Direct Mobile Phone</label>
+              <label className="block text-[#555555] text-[14px] font-semibold mb-1">Direct Mobile Phone</label>
               <input
                 type="text"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                className="w-full bg-[#041329] border border-[#D9E2EF]/20 text-white rounded-lg p-2.5 text-xs outline-none"
+                className="w-full bg-[#F8F9FA] border border-[#E2E5E9] text-[#111111] rounded-lg p-2.5 text-[14px] outline-none"
               />
             </div>
 
             <div>
-              <label className="block text-[#8CA8CC] text-xs font-semibold mb-1">Assigned Operational Role *</label>
+              <label className="block text-[#555555] text-[14px] font-semibold mb-1">Assigned Operational Role *</label>
               <select
                 value={role}
                 onChange={(e) => setRole(e.target.value)}
-                className="w-full bg-[#041329] border border-[#D9E2EF]/20 text-white rounded-lg p-2.5 text-xs outline-none"
+                className="w-full bg-[#F8F9FA] border border-[#E2E5E9] text-[#111111] rounded-lg p-2.5 text-[14px] outline-none"
               >
                 <option value="ADMIN">ADMIN</option>
                 <option value="TRAVEL_OPS">TRAVEL_OPS</option>
@@ -219,29 +219,29 @@ export default function AdminUsersPage() {
             </div>
 
             <div>
-              <label className="block text-[#8CA8CC] text-xs font-semibold mb-1">Initial Password (Min 8 chars) *</label>
+              <label className="block text-[#555555] text-[14px] font-semibold mb-1">Initial Password (Min 8 chars) *</label>
               <input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
                 minLength={8}
-                className="w-full bg-[#041329] border border-[#D9E2EF]/20 text-white rounded-lg p-2.5 text-xs outline-none focus:border-[#2F6FED]"
+                className="w-full bg-[#F8F9FA] border border-[#E2E5E9] text-[#111111] rounded-lg p-2.5 text-[14px] outline-none focus:border-[#2F6FED]"
               />
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-white/10">
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#E2E5E9]">
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="px-4 py-2 bg-white/5 hover:bg-white/10 text-white text-xs font-semibold rounded-lg transition-colors"
+                className="px-4 py-2 bg-[#F8F9FA] hover:bg-[#EFEFF2] text-[#111111] text-[14px] font-semibold rounded-lg transition-colors"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submitting}
-                className="px-5 py-2.5 bg-[#2F6FED] hover:bg-[#2557c4] disabled:opacity-40 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
+                className="px-5 py-2.5 bg-[#2F6FED] hover:bg-[#2557c4] disabled:opacity-40 text-white text-[14px] font-bold rounded-lg transition-colors cursor-pointer"
               >
                 {submitting ? 'Creating...' : 'Create Account'}
               </button>

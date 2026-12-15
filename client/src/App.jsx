@@ -10,6 +10,7 @@ import StaticHostingBanner from './components/StaticHostingBanner';
 import HomePage from './pages/HomePage';
 import AboutPage from './pages/AboutPage';
 import PackagesPage from './pages/PackagesPage';
+import RetreatsPage from './pages/RetreatsPage';
 import DeparturesPage from './pages/DeparturesPage';
 import ItineraryPage from './pages/ItineraryPage';
 import BookingPage from './pages/BookingPage';
@@ -42,10 +43,15 @@ import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import MembershipRegisterPage from './pages/MembershipRegisterPage';
 import MembershipSuccessPage from './pages/MembershipSuccessPage';
 import MemberAccountPage from './pages/MemberAccountPage';
+import SsoCallbackPage from './pages/SsoCallbackPage';
 
 // Admin Pages
 import AdminLoginPage from './pages/admin/AdminLoginPage';
+import AdminDivisionsPage from './pages/admin/AdminDivisionsPage';
 import AdminDashboardPage from './pages/admin/AdminDashboardPage';
+import DivisionBookingsPage from './pages/admin/DivisionBookingsPage';
+import DivisionPaymentsPage from './pages/admin/DivisionPaymentsPage';
+import DivisionDeparturesPage from './pages/admin/DivisionDeparturesPage';
 import AdminMembersPage from './pages/admin/AdminMembersPage';
 import AdminDeparturesPage from './pages/admin/AdminDeparturesPage';
 import AdminBookingsPage from './pages/admin/AdminBookingsPage';
@@ -87,7 +93,10 @@ export default function App() {
       <Route element={<PublicLayout />}>
         <Route path="/" element={<HomePage />} />
         <Route path="/about" element={<AboutPage />} />
-        <Route path="/packages" element={<PackagesPage />} />
+        <Route path="/packages" element={<PackagesPage divisionMode="ALL" />} />
+        <Route path="/kailash-yatra" element={<PackagesPage divisionMode="KAILASH" />} />
+        <Route path="/new-yatras" element={<PackagesPage divisionMode="NEW_YATRAS" />} />
+        <Route path="/retreats" element={<RetreatsPage />} />
         <Route path="/departures" element={<DeparturesPage />} />
         <Route path="/itinerary" element={<ItineraryPage />} />
         <Route path="/book" element={<BookingPage />} />
@@ -116,6 +125,7 @@ export default function App() {
         <Route path="/membership/success" element={<MembershipSuccessPage />} />
         <Route path="/account" element={<MemberAccountPage />} />
         <Route path="/member/dashboard" element={<MemberAccountPage />} />
+        <Route path="/sso-callback" element={<SsoCallbackPage />} />
 
         {/* Supporting Pages & Policy Routes */}
         <Route path="/payment-success" element={<PaymentSuccessPage />} />
@@ -147,8 +157,103 @@ export default function App() {
       {/* Admin Portal Authentication */}
       <Route path="/admin/login" element={<AdminLoginPage />} />
 
-      {/* Protected Administrative Dashboard Routes */}
-      <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
+      {/* Protected Administrative Division Selection & Dashboard Routes */}
+      <Route path="/admin" element={<Navigate to="/admin/divisions" replace />} />
+      <Route
+        path="/admin/divisions"
+        element={
+          <ProtectedRoute>
+            <AdminDivisionsPage />
+          </ProtectedRoute>
+        }
+      />
+
+      {/* New Yatras Simplified Admin Panel (3 Modules) */}
+      <Route path="/admin/new-yatras" element={<Navigate to="/admin/new-yatras/bookings" replace />} />
+      <Route
+        path="/admin/new-yatras/bookings"
+        element={
+          <ProtectedRoute>
+            <DivisionBookingsPage division="NEW_YATRAS" />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/new-yatras/bookings/:id"
+        element={
+          <ProtectedRoute>
+            <AdminBookingDetailPage division="NEW_YATRAS" />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/new-yatras/payments"
+        element={
+          <ProtectedRoute>
+            <DivisionPaymentsPage division="NEW_YATRAS" />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/new-yatras/departures"
+        element={
+          <ProtectedRoute>
+            <DivisionDeparturesPage division="NEW_YATRAS" />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/new-yatras/refunds"
+        element={
+          <ProtectedRoute>
+            <AdminRefundsPage division="NEW_YATRAS" />
+          </ProtectedRoute>
+        }
+      />
+
+      {/* Retreats Simplified Admin Panel (4 Modules) */}
+      <Route path="/admin/retreats" element={<Navigate to="/admin/retreats/bookings" replace />} />
+      <Route
+        path="/admin/retreats/bookings"
+        element={
+          <ProtectedRoute>
+            <DivisionBookingsPage division="RETREATS" />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/retreats/bookings/:id"
+        element={
+          <ProtectedRoute>
+            <AdminBookingDetailPage division="RETREATS" />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/retreats/payments"
+        element={
+          <ProtectedRoute>
+            <DivisionPaymentsPage division="RETREATS" />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/retreats/departures"
+        element={
+          <ProtectedRoute>
+            <DivisionDeparturesPage division="RETREATS" />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/retreats/refunds"
+        element={
+          <ProtectedRoute>
+            <AdminRefundsPage division="RETREATS" />
+          </ProtectedRoute>
+        }
+      />
+
       <Route
         path="/admin/dashboard"
         element={
@@ -209,7 +314,7 @@ export default function App() {
         path="/admin/whatsapp"
         element={
           <ProtectedRoute>
-            <AdminWhatsAppPage />
+            <Navigate to="/admin/bookings" replace />
           </ProtectedRoute>
         }
       />
@@ -261,7 +366,7 @@ export default function App() {
         path="/admin/pricing"
         element={
           <ProtectedRoute>
-            <AdminPricingPage />
+            <Navigate to="/admin/dashboard" replace />
           </ProtectedRoute>
         }
       />
@@ -269,7 +374,7 @@ export default function App() {
         path="/admin/audit-logs"
         element={
           <ProtectedRoute>
-            <AdminAuditLogsPage />
+            <Navigate to="/admin/dashboard" replace />
           </ProtectedRoute>
         }
       />

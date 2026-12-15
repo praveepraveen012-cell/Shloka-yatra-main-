@@ -7,6 +7,9 @@ const router = Router();
 router.get('/', async (req, res, next) => {
   try {
     const departures = await prisma.departure.findMany({
+      include: {
+        package: true,
+      },
       orderBy: { batchNumber: 'asc' },
     });
 

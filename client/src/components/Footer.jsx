@@ -48,6 +48,22 @@ export default function Footer() {
             </h4>
             <ul className="flex flex-col gap-3.5 text-sm sm:text-[15px]">
               <li>
+                <Link to="/packages" className="text-[#D9A441] font-bold flex items-center gap-1.5 hover:text-amber-300 transition-colors">
+                  <span>All 2027 Packages & Brochures</span>
+                  <ArrowRight size={14} />
+                </Link>
+              </li>
+              <li>
+                <Link to="/packages/dwaraka-somnath-2027" className="text-[#D3DDEB] hover:text-[#D9A441] transition-colors">
+                  Dwarakadhish & Somnath Yatra (Jan 2027)
+                </Link>
+              </li>
+              <li>
+                <Link to="/packages/kamakhya-arunachal-2027" className="text-[#D3DDEB] hover:text-[#D9A441] transition-colors">
+                  Kamakhya & Arunachal Yatra (Feb 2027)
+                </Link>
+              </li>
+              <li>
                 <Link to="/routes/bus-both-ways" className="text-[#D3DDEB] hover:text-[#D9A441] transition-colors">
                   {t('footer.p1Link')}
                 </Link>
@@ -63,9 +79,8 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
-                <Link to="/routes" className="text-[#D9A441] font-semibold flex items-center gap-1.5 hover:text-amber-300 transition-colors">
-                  <span>{t('footer.compareLink')}</span>
-                  <ArrowRight size={14} />
+                <Link to="/routes" className="text-[#D3DDEB] hover:text-[#D9A441] transition-colors">
+                  {t('footer.compareLink')}
                 </Link>
               </li>
               <li>

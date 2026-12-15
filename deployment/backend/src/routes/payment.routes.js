@@ -246,6 +246,7 @@ router.post('/verify', async (req, res, next) => {
       const payment = await tx.payment.create({
         data: {
           bookingId: booking.id,
+          division: booking.division || 'KAILASH',
           transactionId: transactionId || `TXN_${Date.now()}`,
           installmentType: isNowFullyPaid ? 'FULL' : totalPaidBefore === 0 ? 'REGISTRATION' : 'FINAL_BALANCE',
           receiptNumber,
@@ -392,6 +393,7 @@ router.post('/webhook', async (req, res) => {
               await tx.payment.create({
                 data: {
                   bookingId: booking.id,
+                  division: booking.division || 'KAILASH',
                   transactionId: txnId,
                   installmentType: 'REGISTRATION',
                   receiptNumber,

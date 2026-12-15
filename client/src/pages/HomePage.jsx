@@ -156,8 +156,8 @@ export default function HomePage() {
       cat: 'booking',
       q: language === 'HI' ? 'बुकिंग अग्रिम राशि और भुगतान की किश्तें क्या हैं?' : 'What is the booking advance and what are the payment milestones?',
       a: language === 'HI'
-        ? 'बुकिंग ₹५०,००० प्रति व्यक्ति की अग्रिम पंजीकरण राशि के साथ सुनिश्चित की जाती है। द्वितीय चरण (कुल पैकेज का ५०%) प्रस्थान से ६० दिन पूर्व परमिट प्रक्रिया के समय देय होता है, तथा शेष राशि यात्रा प्रस्थान से ३० दिन पूर्व जमा करनी होती है।'
-        : 'Bookings are confirmed with an initial registration deposit of ₹50,000 per person. The second milestone (50% of the package cost) is payable 60 days before departure upon permit submission, with the remaining balance due 30 days prior to travel.',
+        ? 'आधिकारिक ब्रोशर नियमानुसार बुकिंग ₹२५,००० (विदेशी पासपोर्ट धारकों हेतु २५० अमेरिकी डॉलर) की गैर-वापसी योग्य पंजीकरण अग्रिम राशि के साथ सुनिश्चित की जाती है। द्वितीय चरण में यात्रा पुष्टि हेतु कुल पैकेज का ५०% भुगतान देय होता है, तथा शेष ५०% राशि प्रथम भुगतान के ३० दिन पश्चात् देय होती है।'
+        : 'Per official brochure terms, bookings are initiated with a non-refundable advance registration deposit of INR 25,000 / USD 250 per devotee. The second milestone is a 50% payment to confirm the Yatra, and the remaining 50% balance is payable 30 days after the first payment.',
     },
     {
       cat: 'routes',
@@ -252,6 +252,122 @@ export default function HomePage() {
                 <span>{t('hero.ctaSearch')}</span>
               </a>
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* =========================================================================
+          SECTION 2B: THREE YATRA DIVISIONS (IMMEDIATELY BELOW HERO BANNER)
+          ========================================================================= */}
+      <section className="relative z-20 w-full bg-white py-12 sm:py-16 border-b border-slate-200/80">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="max-w-2xl mb-8 sm:mb-10">
+            <span className="text-xs font-bold uppercase tracking-widest text-[#B8860B] font-sans block mb-1.5">
+              Shloka Yatra Pilgrimage Divisions
+            </span>
+            <h2 className="font-heading text-2xl sm:text-3xl font-bold text-[#101D35]">
+              Choose Your Sacred Journey
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8">
+            {/* Card 1: Kailash Yatra (Scrolls smoothly to existing Kailash package section) */}
+            <a
+              href="#routes"
+              onClick={(e) => {
+                e.preventDefault();
+                const el = document.getElementById('routes');
+                if (el) {
+                  const y = el.getBoundingClientRect().top + window.scrollY - 110;
+                  window.scrollTo({ top: y, behavior: 'smooth' });
+                }
+              }}
+              className="group bg-[#F8F9FA] rounded-2xl border border-[#E2E5E9] hover:border-[#D9A441] overflow-hidden flex flex-col justify-between shadow-xs hover:shadow-md transition-all duration-200 cursor-pointer"
+            >
+              <div>
+                <div className="h-56 w-full overflow-hidden bg-slate-900">
+                  <img
+                    src={assetUrl('/assets/shlloka-yatra/images/division_kailash.jpg')}
+                    alt="Kailash Yatra"
+                    className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
+                  />
+                </div>
+                <div className="p-6">
+                  <h3 className="font-heading text-xl font-bold text-[#101D35] mb-2">
+                    Kailash Yatra
+                  </h3>
+                  <p className="text-sm sm:text-[15px] text-[#555555] leading-relaxed font-sans">
+                    Explore our Kailash Mansarovar pilgrimage packages and choose the journey that suits you.
+                  </p>
+                </div>
+              </div>
+              <div className="px-6 pb-6 pt-2">
+                <span className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#D9A441] group-hover:bg-[#C89432] text-[#101D35] font-bold text-sm transition-colors font-sans">
+                  <span>Explore Kailash Yatra</span>
+                  <ArrowRight size={16} className="transition-transform group-hover:translate-x-1" />
+                </span>
+              </div>
+            </a>
+
+            {/* Card 2: New Yatras */}
+            <Link
+              to="/new-yatras"
+              className="group bg-[#F8F9FA] rounded-2xl border border-[#E2E5E9] hover:border-[#D9A441] overflow-hidden flex flex-col justify-between shadow-xs hover:shadow-md transition-all duration-200"
+            >
+              <div>
+                <div className="h-56 w-full overflow-hidden bg-slate-900">
+                  <img
+                    src={assetUrl('/assets/shlloka-yatra/images/division_new_yatras.jpg')}
+                    alt="New Yatras"
+                    className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
+                  />
+                </div>
+                <div className="p-6">
+                  <h3 className="font-heading text-xl font-bold text-[#101D35] mb-2">
+                    New Yatras
+                  </h3>
+                  <p className="text-sm sm:text-[15px] text-[#555555] leading-relaxed font-sans">
+                    Discover our other pilgrimage journeys and explore upcoming spiritual travel experiences.
+                  </p>
+                </div>
+              </div>
+              <div className="px-6 pb-6 pt-2">
+                <span className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#D9A441] group-hover:bg-[#C89432] text-[#101D35] font-bold text-sm transition-colors font-sans">
+                  <span>Explore New Yatras</span>
+                  <ArrowRight size={16} className="transition-transform group-hover:translate-x-1" />
+                </span>
+              </div>
+            </Link>
+
+            {/* Card 3: Retreats */}
+            <Link
+              to="/retreats"
+              className="group bg-[#F8F9FA] rounded-2xl border border-[#E2E5E9] hover:border-[#D9A441] overflow-hidden flex flex-col justify-between shadow-xs hover:shadow-md transition-all duration-200"
+            >
+              <div>
+                <div className="h-56 w-full overflow-hidden bg-slate-900">
+                  <img
+                    src={assetUrl('/assets/shlloka-yatra/images/division_retreats.jpg')}
+                    alt="Retreats"
+                    className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
+                  />
+                </div>
+                <div className="p-6">
+                  <h3 className="font-heading text-xl font-bold text-[#101D35] mb-2">
+                    Retreats
+                  </h3>
+                  <p className="text-sm sm:text-[15px] text-[#555555] leading-relaxed font-sans">
+                    Discover upcoming spiritual retreats and meaningful travel experiences with Shloka Yatra.
+                  </p>
+                </div>
+              </div>
+              <div className="px-6 pb-6 pt-2">
+                <span className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#D9A441] group-hover:bg-[#C89432] text-[#101D35] font-bold text-sm transition-colors font-sans">
+                  <span>Explore Retreats</span>
+                  <ArrowRight size={16} className="transition-transform group-hover:translate-x-1" />
+                </span>
+              </div>
+            </Link>
           </div>
         </div>
       </section>
@@ -363,7 +479,7 @@ export default function HomePage() {
       {/* =========================================================================
           SECTION 4: EXPLORE YOUR PILGRIMAGE ROUTES (AUTHENTIC EXPEDITION IMAGES)
           ========================================================================= */}
-      <section id="routes" className="max-w-[1440px] mx-auto mb-24 px-4 sm:px-6 lg:px-8">
+      <section id="routes" className="scroll-mt-28 max-w-[1440px] mx-auto mb-24 px-4 sm:px-6 lg:px-8">
         {/* Section Header */}
         <div className="text-center max-w-[780px] mx-auto mb-14">
           <span className="eyebrow">{t('routesSection.eyebrow')}</span>
@@ -423,8 +539,40 @@ export default function HomePage() {
           />
         </div>
 
+        {/* Explore All 3 Sacred Pilgrimage Packages Banner */}
+        <div className="mt-12 p-6 sm:p-8 rounded-3xl bg-gradient-to-r from-[#101D35] to-[#1C3455] text-white shadow-xl">
+          <div className="flex flex-col lg:flex-row items-center justify-between gap-6">
+            <div>
+              <span className="text-xs uppercase font-bold text-[#D9A441] tracking-wider block mb-1">
+                Expanded 2027 Pilgrimage Portfolio
+              </span>
+              <h3 className="font-heading font-bold text-xl sm:text-2xl text-white">
+                Explore All 3 Official 2027 Sacred Yatra Packages
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl leading-relaxed">
+                In addition to our flagship Kailash Mansarovar Parikrama, discover our confirmed 2027 domestic pilgrimage expeditions: <strong>Dwarakadhish & Somnath Yatra (10–15 Jan 2027)</strong> and <strong>Kamakhya & Arunachal Yatra (20–28 Feb 2027)</strong>.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <Link
+                to="/packages"
+                className="px-6 py-3 rounded-full bg-[#D9A441] hover:bg-[#C89432] text-[#101D35] font-bold text-sm shadow transition-all flex items-center gap-2"
+              >
+                <span>View All 3 Packages</span>
+                <ArrowRight size={16} />
+              </Link>
+              <Link
+                to="/book"
+                className="px-6 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white font-semibold text-sm border border-white/30 transition-all"
+              >
+                Book 2027 Yatra
+              </Link>
+            </div>
+          </div>
+        </div>
+
         {/* View All Routes Compare Link */}
-        <div className="text-center mt-10">
+        <div className="text-center mt-8">
           <Link
             to="/routes"
             className="inline-flex items-center gap-2 font-semibold text-[#1C3455] hover:text-[#101D35] text-base"

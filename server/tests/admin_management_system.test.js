@@ -53,21 +53,23 @@ describe('Admin Management System — Master Prompt Verification Suite', () => {
   });
 
   // --- 3. Booking Reference Format ---
-  test('5. Booking creation generates unique reference adhering to SHY-2027-XXXXXX format', () => {
+  test('5. Booking creation generates unique reference adhering to SY2027<Option><Batch><Seq3> format', () => {
     const bookingRoutes = fs.readFileSync(path.join(serverSrc, 'routes', 'booking.routes.js'), 'utf8');
-    assert.ok(bookingRoutes.includes('SHY-2027-'), 'Booking reference must be prefixed with SHY-2027-');
-    assert.ok(!bookingRoutes.includes('SKY-2027-'), 'Old SKY prefix must be completely replaced with SHY');
+    const bookingRefUtil = fs.readFileSync(path.join(serverSrc, 'utils', 'bookingReference.js'), 'utf8');
+    assert.ok(bookingRoutes.includes('generateNextBookingReference'), 'Booking route must use generateNextBookingReference');
+    assert.ok(bookingRefUtil.includes('SY2027'), 'Booking reference must use SY2027 prefix');
+    assert.ok(!bookingRoutes.includes('SKY-2027-'), 'Old SKY prefix must not exist');
   });
 
   // --- 4. Database-Driven Calculations (Strict Zero-Dummy Data) ---
   test('6. Dashboard stats endpoint calculates real totals from database with zero dummy stats', () => {
     const adminRoutes = fs.readFileSync(path.join(serverSrc, 'routes', 'admin.routes.js'), 'utf8');
 
-    assert.ok(adminRoutes.includes('totalBookings = await prisma.booking.count()'), 'Must count total bookings from DB');
+    assert.ok(adminRoutes.includes('totalBookings = await prisma.booking.count('), 'Must count total bookings from DB');
     assert.ok(adminRoutes.includes("status: 'CONFIRMED'"), 'Must calculate confirmed bookings');
     assert.ok(adminRoutes.includes("status: 'PENDING'"), 'Must calculate pending bookings');
     assert.ok(adminRoutes.includes("status: 'CANCELLED'"), 'Must calculate cancelled bookings');
-    assert.ok(adminRoutes.includes('totalTravellers = await prisma.traveller.count()'), 'Must count registered devotees from travellers');
+    assert.ok(adminRoutes.includes('totalTravellers = await prisma.traveller.count('), 'Must count registered devotees from travellers');
     assert.ok(adminRoutes.includes('totalAmountCollected = successfulPayments.reduce'), 'Must sum actual collected payments');
     assert.ok(adminRoutes.includes('pendingPaymentsAmount'), 'Must calculate real pending payments balance');
     assert.ok(adminRoutes.includes('refundsProcessed'), 'Must calculate processed refunds');
@@ -135,21 +137,21 @@ describe('Admin Management System — Master Prompt Verification Suite', () => {
 
     assert.ok(layoutContent.includes('/admin/dashboard'), 'Sidebar must include Dashboard');
     assert.ok(layoutContent.includes('/admin/bookings'), 'Sidebar must include Bookings');
-    assert.ok(layoutContent.includes('/admin/customers'), 'Sidebar must include Customers');
+    assert.ok(!layoutContent.includes('/admin/customers'), 'Sidebar must NOT include Customer Management per user requirement');
     assert.ok(layoutContent.includes('/admin/payments'), 'Sidebar must include Payments');
     assert.ok(layoutContent.includes('/admin/departures'), 'Sidebar must include Departures');
-    assert.ok(layoutContent.includes('/admin/pricing'), 'Sidebar must include Route Pricing');
+    assert.ok(!layoutContent.includes('/admin/pricing'), 'Sidebar must NOT include Route Pricing per prompt requirement');
     assert.ok(layoutContent.includes('/admin/documents'), 'Sidebar must include Document Verification');
     assert.ok(layoutContent.includes('/admin/refunds'), 'Sidebar must include Refund Requests');
     assert.ok(layoutContent.includes('/admin/enquiries'), 'Sidebar must include Enquiries');
-    assert.ok(layoutContent.includes('/admin/whatsapp'), 'Sidebar must include WhatsApp Updates');
+    assert.ok(!layoutContent.includes('/admin/whatsapp'), 'Sidebar must NOT include duplicate WhatsApp Updates per user requirement');
     assert.ok(layoutContent.includes('/admin/reports'), 'Sidebar must include Reports');
     assert.ok(!layoutContent.includes('/admin/users'), 'Sidebar must NOT include Staff & Roles section per user requirement');
-    assert.ok(layoutContent.includes('/admin/audit-logs'), 'Sidebar must include Audit Trail');
+    assert.ok(!layoutContent.includes('/admin/audit-logs'), 'Sidebar must NOT include Audit Trail per user requirement');
 
     // Mobile Drawer
     assert.ok(layoutContent.includes('sidebarOpen'), 'Sidebar must manage mobile open state');
-    assert.ok(layoutContent.includes('fixed lg:static'), 'Sidebar must support fixed mobile drawer and static desktop sidebar');
+    assert.ok(layoutContent.includes('fixed lg:sticky') || layoutContent.includes('fixed lg:static'), 'Sidebar must support fixed mobile drawer and sticky/static desktop sidebar');
   });
 
   test('11. AdminDashboardPage renders real metric cards and displays clean zero-state when empty', () => {

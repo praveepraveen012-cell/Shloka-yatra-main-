@@ -20,6 +20,8 @@ import {
 import { api } from '../services/api';
 import { heroImages } from '../data/imageManifest';
 import { assetUrl } from '../utils/assets';
+import SocialAuthButtons from '../components/SocialAuthButtons';
+import { useClerkAuth } from '../context/ClerkAuthProvider';
 
 const COUNTRY_CODES = [
   { code: '+91', country: 'India (भारत)', flag: '🇮🇳' },
@@ -36,6 +38,12 @@ const COUNTRY_CODES = [
 export default function MembershipRegisterPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const {
+    isLoaded: clerkLoaded,
+    isSignedIn: clerkSignedIn,
+    syncing: clerkSyncing,
+    syncError,
+  } = useClerkAuth();
 
   const redirectParam = searchParams.get('redirect');
   const noticeParam = searchParams.get('notice');
@@ -87,6 +95,40 @@ export default function MembershipRegisterPage() {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [isSuccess]);
+
+  // Redirect already-authenticated members cleanly to My Account
+  useEffect(() => {
+    if (syncError) {
+      setErrorMsg(syncError);
+      return;
+    }
+    const existingMemberToken = localStorage.getItem('shlloka_member_token');
+    if (existingMemberToken) {
+      navigate(destination || '/account', { replace: true });
+      return;
+    }
+    if (clerkLoaded && clerkSignedIn && !clerkSyncing && localStorage.getItem('shlloka_member_token')) {
+      navigate(destination || '/account', { replace: true });
+    }
+  }, [clerkLoaded, clerkSignedIn, clerkSyncing, syncError, destination, navigate]);
+
+  // Surface OAuth cancellation or permission-denied notices cleanly
+  useEffect(() => {
+    if (!noticeParam) return;
+    if (
+      noticeParam === 'access_denied' ||
+      noticeParam === 'user_denied' ||
+      /cancel|denied/i.test(noticeParam)
+    ) {
+      setErrorMsg(
+        'Social sign-up was cancelled or permission was denied. You can try again or register with Email & Password below.'
+      );
+    } else if (noticeParam === 'oauth_unavailable') {
+      setErrorMsg('Social sign-up is currently unavailable in this environment. Please register with Email & Password.');
+    } else if (noticeParam !== 'booking_required') {
+      setErrorMsg(decodeURIComponent(noticeParam));
+    }
+  }, [noticeParam]);
 
   // Cooldown countdown timer
   useEffect(() => {
@@ -451,6 +493,9 @@ export default function MembershipRegisterPage() {
                     <span>{errorMsg}</span>
                   </div>
                 )}
+
+                {/* Social Sign-Up Options (Google, Facebook, LinkedIn via Clerk) */}
+                <SocialAuthButtons compactRow redirectUrl={destination || '/account'} onError={setErrorMsg} />
 
                 {/* Registration Form */}
                 <form onSubmit={handleRegisterSubmit} className="space-y-5">

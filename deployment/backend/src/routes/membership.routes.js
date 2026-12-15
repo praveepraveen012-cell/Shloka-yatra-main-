@@ -136,6 +136,9 @@ export const authenticateMemberToken = async (req, res, next) => {
       preferredPackage: true,
       travellersCount: true,
       status: true,
+      deletionStatus: true,
+      deletionRequestedAt: true,
+      scheduledDeletionDate: true,
       isVerified: true,
       verifiedAt: true,
       createdAt: true,
@@ -177,6 +180,15 @@ export const authenticateMemberToken = async (req, res, next) => {
 
     if (member.status === 'SUSPENDED') {
       return res.status(403).json({ error: 'Your membership account is suspended. Please contact our administrative desk.' });
+    }
+
+    if (member.status === 'PENDING_DELETION') {
+      const scheduledDate = member.scheduledDeletionDate ? new Date(member.scheduledDeletionDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '7 days from request';
+      return res.status(403).json({
+        error: `This account is currently in a 7-day retention period scheduled for permanent deletion on ${scheduledDate}. Sign-in is disabled and active sessions have been terminated.`,
+        status: 'PENDING_DELETION',
+        scheduledDeletionDate: member.scheduledDeletionDate,
+      });
     }
 
     if (member.status === 'DELETED') {
@@ -930,7 +942,14 @@ router.post('/login', async (req, res, next) => {
 
     if (!member) {
       return res.status(401).json({
-        error: 'Invalid credentials. No member account found matching this email or mobile.',
+        error: 'There is no user registered with the email entered.',
+      });
+    }
+
+    // If account has been deleted or is pending 7-day retention deletion, treat as non-existent for login
+    if (member.status === 'DELETED' || member.status === 'PENDING_DELETION') {
+      return res.status(401).json({
+        error: 'There is no user registered with the email entered.',
       });
     }
 
@@ -940,7 +959,23 @@ router.post('/login', async (req, res, next) => {
       });
     }
 
-    const isValid = await bcrypt.compare(password, member.passwordHash);
+    // Guard against null, non-string, or non-bcrypt password hashes (e.g. OAuth or malformed records)
+    if (!member.passwordHash || typeof member.passwordHash !== 'string' || !member.passwordHash.startsWith('$2')) {
+      return res.status(401).json({
+        error: 'There is no user registered with the email entered.',
+      });
+    }
+
+    let isValid = false;
+    try {
+      isValid = await bcrypt.compare(password, member.passwordHash);
+    } catch (bcryptErr) {
+      console.error('Bcrypt comparison guarded:', bcryptErr.message);
+      return res.status(401).json({
+        error: 'There is no user registered with the email entered.',
+      });
+    }
+
     if (!isValid) {
       return res.status(401).json({
         error: 'Incorrect password. Please verify and try again.',
@@ -1340,7 +1375,8 @@ router.get('/bookings', authenticateMemberToken, async (req, res, next) => {
     // Find bookings by memberId OR matching contactEmail / contactPhone safely
     const orConditions = [{ memberId: member.id }];
     if (member.email) {
-      orConditions.push({ contactEmail: member.email.toLowerCase() });
+      orConditions.push({ contactEmail: member.email.toLowerCase().trim() });
+      orConditions.push({ contactEmail: member.email.trim() });
     }
     if (member.mobile) {
       orConditions.push({ contactPhone: member.mobile });
@@ -1355,12 +1391,16 @@ router.get('/bookings', authenticateMemberToken, async (req, res, next) => {
         OR: orConditions,
       },
       include: {
+        package: true,
         departure: true,
         route: true,
         travellers: true,
         payments: {
           where: { status: 'SUCCESS' },
           select: { id: true, amount: true, createdAt: true, paymentMethod: true },
+        },
+        refunds: {
+          orderBy: { createdAt: 'desc' },
         },
       },
       orderBy: { createdAt: 'desc' },
@@ -1373,10 +1413,46 @@ router.get('/bookings', authenticateMemberToken, async (req, res, next) => {
         ...b,
         depositPaid: paid,
         balanceDue: Math.max(0, b.totalAmount - paid),
+        refund: b.refunds?.[0] || null,
+        refunds: b.refunds || [],
       };
     });
 
     res.json({ bookings: formatted, count: formatted.length });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/membership/refunds
+router.get('/refunds', authenticateMemberToken, async (req, res, next) => {
+  try {
+    const member = req.member;
+    const orConditions = [{ memberId: member.id }];
+    if (member.email) {
+      orConditions.push({ booking: { contactEmail: member.email.toLowerCase() } });
+    }
+    if (member.mobile) {
+      orConditions.push({ booking: { contactPhone: member.mobile } });
+    }
+
+    const refunds = await prisma.refund.findMany({
+      where: {
+        OR: orConditions,
+      },
+      include: {
+        booking: {
+          include: {
+            package: true,
+            route: true,
+            departure: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    res.json({ refunds, count: refunds.length });
   } catch (error) {
     next(error);
   }
@@ -1511,7 +1587,16 @@ router.delete('/account', authenticateMemberToken, async (req, res, next) => {
     }
 
     if (fullMember.status === 'DELETED') {
-      return res.status(400).json({ error: 'This account has already been deleted.' });
+      return res.status(400).json({ error: 'This account has already been permanently deleted.' });
+    }
+
+    if (fullMember.status === 'PENDING_DELETION') {
+      const scheduledDate = fullMember.scheduledDeletionDate ? new Date(fullMember.scheduledDeletionDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'in 7 days';
+      return res.status(400).json({
+        error: `This account is already scheduled for permanent deletion on ${scheduledDate}.`,
+        status: 'PENDING_DELETION',
+        scheduledDeletionDate: fullMember.scheduledDeletionDate,
+      });
     }
 
     // Re-authenticate using account password if member has a local password hash
@@ -1525,9 +1610,11 @@ router.delete('/account', authenticateMemberToken, async (req, res, next) => {
       }
     }
 
-    const deletionTimestamp = new Date();
+    const deletionRequestedAt = new Date();
+    // Retention period: exactly 7 days
+    const scheduledDeletionDate = new Date(deletionRequestedAt.getTime() + 7 * 24 * 60 * 60 * 1000);
 
-    // Cancel unconfirmed/pending bookings
+    // Cancel unconfirmed/pending bookings immediately
     await prisma.booking.updateMany({
       where: {
         memberId: memberId,
@@ -1535,60 +1622,60 @@ router.delete('/account', authenticateMemberToken, async (req, res, next) => {
       },
       data: {
         status: 'CANCELLED',
-        cancellationReason: 'Devotee requested permanent membership closure and account deletion.',
-        cancelledAt: deletionTimestamp,
+        cancellationReason: 'Devotee submitted 7-day account deletion retention request.',
+        cancelledAt: deletionRequestedAt,
       },
     });
 
-    // Anonymize personal info and soft-delete member record
-    // Preserve financial and tax-audit records by retaining unique ID and reference
-    const anonymizedEmail = `deleted_${memberId.slice(0, 8)}_${Date.now()}@deleted.shlloka.test`;
+    // Invalidate active OTPs
+    await prisma.memberOtp.deleteMany({
+      where: { memberId },
+    });
+
+    // Mark account as PENDING_DELETION with scheduled retention timestamps
+    // Profile details and records are preserved during the 7-day retention period
     await prisma.member.update({
       where: { id: memberId },
       data: {
-        status: 'DELETED',
-        deletedAt: deletionTimestamp,
+        status: 'PENDING_DELETION',
+        deletionStatus: 'PENDING_DELETION',
+        deletionRequestedAt,
+        scheduledDeletionDate,
         deletionReason: reason ? String(reason).slice(0, 500) : 'Devotee requested account deletion via My Account portal',
-        firstName: 'Deleted',
-        lastName: 'Member',
-        email: anonymizedEmail,
-        mobile: null,
-        whatsapp: null,
-        avatarUrl: null,
-        dateOfBirth: null,
-        gender: null,
-        state: '',
-        city: '',
-        passwordHash: null,
-        clerkId: null,
-        internalNotes: `Account permanently closed on ${deletionTimestamp.toISOString()}. Original Devotee: ${fullMember.firstName} ${fullMember.lastName}.`,
       },
-    });
-
-    // Invalidate and delete any active OTPs
-    await prisma.memberOtp.deleteMany({
-      where: { memberId },
     });
 
     // Record formal audit log
     await prisma.auditLog.create({
       data: {
         userEmail: fullMember.email,
-        action: 'MEMBER_ACCOUNT_DELETED',
+        action: 'MEMBER_ACCOUNT_DELETION_REQUESTED',
         entity: 'MEMBER',
         entityId: memberId,
         details: JSON.stringify({
           membershipReference: fullMember.membershipReference,
-          previousEmail: fullMember.email,
-          reason: reason || 'Devotee requested account deletion',
-          deletedAt: deletionTimestamp,
+          email: fullMember.email,
+          deletionRequestedAt,
+          scheduledDeletionDate,
+          retentionPeriodDays: 7,
+          reason: reason || 'Devotee requested account deletion via My Account portal',
         }),
       },
     });
 
+    const formattedScheduledDate = scheduledDeletionDate.toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+
     res.json({
       success: true,
-      message: 'Your Shloka Yatra membership account and personal details have been deleted successfully.',
+      status: 'PENDING_DELETION',
+      deletionRequestedAt,
+      scheduledDeletionDate,
+      retentionDays: 7,
+      message: `Your account deletion request has been submitted. Your account has entered a secure 7-day retention period and will be permanently deleted on ${formattedScheduledDate}. You have been signed out.`,
     });
   } catch (error) {
     next(error);

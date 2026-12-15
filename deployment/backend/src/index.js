@@ -15,7 +15,9 @@ import membershipRoutes from './routes/membership.routes.js';
 import legalRoutes from './routes/legal.routes.js';
 import galleryRoutes from './routes/gallery.routes.js';
 import documentRoutes from './routes/document.routes.js';
+import packageRoutes from './routes/package.routes.js';
 import { bootstrapAdmin } from './bootstrap.js';
+import { startAccountDeletionScheduler } from './services/accountDeletionWorker.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { rateLimiter } from './middleware/rateLimiter.js';
 
@@ -101,6 +103,7 @@ app.use('/api/auth', rateLimiter({ windowMs: 60000, max: 40, message: 'Too many 
 app.use('/api/membership', rateLimiter({ windowMs: 60000, max: 60 }), membershipRoutes);
 app.use('/api/departures', departureRoutes);
 app.use('/api/routes', routeRoutes);
+app.use('/api/packages', packageRoutes);
 app.use('/api/pricing', pricingRoutes);
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/payments', rateLimiter({ windowMs: 60000, max: 40 }), paymentRoutes);
@@ -144,6 +147,7 @@ app.use(errorHandler);
 const isDirectRun = process.argv[1] && (process.argv[1].endsWith('index.js') || process.argv[1].endsWith('src\\index.js') || process.argv[1].endsWith('src/index.js'));
 if (isDirectRun && process.env.NODE_ENV !== 'test' && !process.env.npm_lifecycle_event?.includes('test')) {
   bootstrapAdmin().then(() => {
+    startAccountDeletionScheduler();
     app.listen(PORT, () => {
       console.log(`Shloka Yatra Unified Web & API Server listening on port ${PORT}`);
       console.log(`Public Website: http://localhost:${PORT}`);

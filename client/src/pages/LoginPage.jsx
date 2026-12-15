@@ -1,11 +1,19 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff, Lock, User, ArrowRight, ShieldCheck, AlertCircle, RefreshCw, Sparkles, CheckCircle2 } from 'lucide-react';
 import { api } from '../services/api';
+import SocialAuthButtons from '../components/SocialAuthButtons';
+import { useClerkAuth } from '../context/ClerkAuthProvider';
 
 export default function LoginPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const {
+    isLoaded: clerkLoaded,
+    isSignedIn: clerkSignedIn,
+    syncing: clerkSyncing,
+    syncError,
+  } = useClerkAuth();
 
   const redirectParam = searchParams.get('redirect');
   const noticeParam = searchParams.get('notice');
@@ -22,6 +30,40 @@ export default function LoginPage() {
   const [unverifiedState, setUnverifiedState] = useState(null);
   const [otpCode, setOtpCode] = useState('');
   const [otpLoading, setOtpLoading] = useState(false);
+
+  // Redirect already-authenticated members cleanly to My Account (or destination)
+  useEffect(() => {
+    if (syncError) {
+      setErrorMsg(syncError);
+      return;
+    }
+    const existingMemberToken = localStorage.getItem('shlloka_member_token');
+    if (existingMemberToken) {
+      navigate(destination, { replace: true });
+      return;
+    }
+    if (clerkLoaded && clerkSignedIn && !clerkSyncing && localStorage.getItem('shlloka_member_token')) {
+      navigate(destination, { replace: true });
+    }
+  }, [clerkLoaded, clerkSignedIn, clerkSyncing, syncError, destination, navigate]);
+
+  // Surface OAuth cancellation or callback notices cleanly
+  useEffect(() => {
+    if (!noticeParam) return;
+    if (
+      noticeParam === 'access_denied' ||
+      noticeParam === 'user_denied' ||
+      /cancel|denied/i.test(noticeParam)
+    ) {
+      setErrorMsg(
+        'Social sign-in was cancelled or permission was denied. You can try again or sign in with your email and password.'
+      );
+    } else if (noticeParam === 'oauth_unavailable') {
+      setErrorMsg('Social sign-in is currently unavailable in this environment. Please use email and password.');
+    } else if (noticeParam !== 'booking_required') {
+      setErrorMsg(decodeURIComponent(noticeParam));
+    }
+  }, [noticeParam]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -55,13 +97,20 @@ export default function LoginPage() {
         setErrorMsg('Authentication failed. Please verify your credentials.');
       }
     } catch (err) {
+      const msg = err.message || '';
       // Check if unverified mobile
-      if (err.message && err.message.toLowerCase().includes('not yet verified')) {
+      if (msg.toLowerCase().includes('not yet verified')) {
         setUnverifiedState({
           mobile: identifier.trim(),
         });
+      } else if (
+        msg.toLowerCase().includes('illegal arguments') ||
+        msg.toLowerCase().includes('no member account found') ||
+        msg.toLowerCase().includes('no user registered')
+      ) {
+        setErrorMsg('There is no user registered with the email entered.');
       } else {
-        setErrorMsg(err.message || 'Login failed. Please check your credentials.');
+        setErrorMsg(msg || 'There is no user registered with the email entered.');
       }
     } finally {
       setLoading(false);
@@ -97,6 +146,29 @@ export default function LoginPage() {
       setOtpLoading(false);
     }
   };
+
+  const isRedirectingActiveSession =
+    !syncError &&
+    (Boolean(localStorage.getItem('shlloka_member_token')) ||
+      !clerkLoaded ||
+      clerkSyncing ||
+      clerkSignedIn);
+
+  if (isRedirectingActiveSession) {
+    return (
+      <div className="bg-[#F7F6F2] min-h-screen pt-32 pb-20 flex items-center justify-center px-4">
+        <div className="bg-white rounded-3xl border border-slate-200 p-8 max-w-md w-full text-center shadow-lg">
+          <div className="w-10 h-10 border-4 border-[#101D35]/20 border-t-[#D9A441] rounded-full animate-spin mx-auto mb-4" />
+          <h2 className="font-heading text-lg font-bold text-[#101D35]">
+            {clerkSignedIn ? 'Signing You In...' : 'Checking Session...'}
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-600 mt-1">
+            Redirecting to your Shloka Yatra member portal.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-[#F7F6F2] min-h-screen pt-28 pb-16 sm:pt-36 sm:pb-24 font-sans text-slate-800">
@@ -139,6 +211,11 @@ export default function LoginPage() {
               <AlertCircle size={18} className="shrink-0 mt-0.5" />
               <span>{errorMsg}</span>
             </div>
+          )}
+
+          {/* Social Sign-In Options (Google, Facebook, LinkedIn via Clerk) */}
+          {!unverifiedState && (
+            <SocialAuthButtons redirectUrl={destination} onError={setErrorMsg} compactRow intent="register" />
           )}
 
           {/* Unverified Mobile Prompt */}

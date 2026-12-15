@@ -38,6 +38,9 @@ model Departure {
   status        String    @default("AVAILABLE") // AVAILABLE, FAST_FILLING, SOLD_OUT
   description   String?
   notes         String?
+  division      String    @default("KAILASH") // KAILASH, NEW_YATRAS, RETREATS
+  packageId     String?
+  package       Package?  @relation(fields: [packageId], references: [id])
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   bookings      Booking[]
@@ -57,10 +60,46 @@ model Route {
   startingFromInr Int
   image           String
   isActive        Boolean       @default(true)
+  division        String        @default("KAILASH") // KAILASH, NEW_YATRAS, RETREATS
+  packageId       String?
+  package         Package?      @relation(fields: [packageId], references: [id])
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
   pricingTiers    PricingTier[]
   bookings        Booking[]
+}
+
+model Package {
+  id                 String       @id @default(uuid())
+  packageId          String       @unique // "kailash-mansarovar-2027", "dwaraka-somnath-2027", "kamakhya-arunachal-2027"
+  title              String
+  slug               String       @unique
+  subtitle           String?
+  destination        String
+  startDate          DateTime?
+  endDate            DateTime?
+  duration           String
+  description        String
+  startingPriceInr   Int
+  pricingDetails     String       // JSON: occupancy/passport pricing
+  taxConfig          String       // JSON: tax notes, GST rules
+  accommodation      String       // JSON: hotels, nights
+  dayItinerary       String       // JSON: day-by-day itinerary
+  inclusions         String       // JSON: array of inclusions
+  exclusions         String       // JSON: array of exclusions
+  cancellationPolicy String       // JSON: cancellation thresholds & terms
+  permitNotes        String?      // JSON: permit and special instructions
+  paymentTerms       String       // JSON: payment details & schedule
+  heroImage          String?
+  galleryImages      String?      // JSON: array of image URLs
+  status             String       @default("AVAILABLE")
+  division           String       @default("KAILASH") // KAILASH, NEW_YATRAS, RETREATS
+  isFeatured         Boolean      @default(false)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  routes             Route[]
+  departures         Departure[]
+  bookings           Booking[]
 }
 
 model PricingTier {
@@ -81,10 +120,13 @@ model PricingTier {
 model Booking {
   id                   String              @id @default(uuid())
   bookingReference     String              @unique // e.g. SKY-2027-1042
+  division             String              @default("KAILASH") // KAILASH, NEW_YATRAS, RETREATS
   departureId          String
   departure            Departure           @relation(fields: [departureId], references: [id])
   routeId              String
   route                Route               @relation(fields: [routeId], references: [id])
+  packageId            String?
+  package              Package?            @relation(fields: [packageId], references: [id])
   passportType         String // "INDIAN" or "FOREIGN"
   contactName          String
   contactEmail         String
@@ -98,6 +140,7 @@ model Booking {
   status               String              @default("PENDING") // PENDING, CONFIRMED, CANCELLED
   paymentStatus        String              @default("UNPAID") // UNPAID, PARTIALLY_PAID, PAID, REFUNDED, PENDING_VERIFICATION, REJECTED
   paymentMethod        String?             @default("ONLINE") // ONLINE, OFFLINE
+  bookingSource        String              @default("WEBSITE") // WEBSITE, MANUAL, ADMIN, PHONE, WHATSAPP
   offlinePaymentVerifiedAt DateTime?
   offlinePaymentVerifiedBy String?
   offlinePaymentRejectionReason String?
@@ -156,6 +199,7 @@ model Payment {
   id              String   @id @default(uuid())
   bookingId       String
   booking         Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  division        String   @default("KAILASH") // KAILASH, NEW_YATRAS, RETREATS
   transactionId   String   @unique
   paymentMethod   String   @default("MOCK_GATEWAY") // MOCK_GATEWAY, RAZORPAY, UPI, CARD, NET_BANKING, CASH, BANK_TRANSFER, OFFLINE
   paymentMode     String?  // UPI, CREDIT_CARD, DEBIT_CARD, NET_BANKING, BANK_TRANSFER, CASH
@@ -176,6 +220,9 @@ model Refund {
   id                      String    @id @default(uuid())
   bookingId               String
   booking                 Booking   @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  memberId                String?
+  member                  Member?   @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  division                String    @default("KAILASH") // KAILASH, NEW_YATRAS, RETREATS
   refundReference         String    @unique
   cancellationReason      String
   noticeDate              DateTime  @default(now())
@@ -186,10 +233,18 @@ model Refund {
   cancellationChargeAmount Int
   taxRefundAmount         Int       @default(0)
   netRefundAmount         Int
-  status                  String    @default("PENDING") // PENDING, APPROVED, PROCESSED, REJECTED
+  status                  String    @default("REFUND_REQUESTED") // REFUND_REQUESTED, UNDER_REVIEW, APPROVED, REJECTED, REFUND_PROCESSING, REFUND_COMPLETED (legacy: PENDING, PROCESSED)
+  packageDetails          String?
+  originalBookingAmount   Int?
+  requestedRefundAmount   Int?
+  adminRemarks            String?
   approvedBy              String?
   approvedAt              DateTime?
+  rejectedBy              String?
+  rejectedAt              DateTime?
   processedAt             DateTime?
+  refundTransactionId     String?
+  completionDate          DateTime?
   notes                   String?
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
@@ -340,14 +395,19 @@ model Member {
   marketingConsent    Boolean     @default(false)
   isVerified          Boolean     @default(false)
   verifiedAt          DateTime?
-  status              String      @default("ACTIVE") // ACTIVE, PENDING, SUSPENDED, DELETED
+  status              String      @default("ACTIVE") // ACTIVE, PENDING, SUSPENDED, DELETED, PENDING_DELETION
   internalNotes       String?
   lastLoginAt         DateTime?
   deletedAt           DateTime?
   deletionReason      String?
+  deletionRequestedAt DateTime?
+  scheduledDeletionDate DateTime?
+  deletionCompletedAt DateTime?
+  deletionStatus      String?     // PENDING_DELETION, COMPLETED
   createdAt           DateTime    @default(now())
   updatedAt           DateTime    @updatedAt
   bookings            Booking[]
+  refunds             Refund[]
   documentSubmissions DocumentSubmission[]
   otps                MemberOtp[]
 }
@@ -477,5 +537,16 @@ model DocumentReview {
   internalNotes        String?
   clinicalObservation  String?
   reviewedAt           DateTime           @default(now())
+}
+
+model SecurityThrottle {
+  id          String    @id @default(uuid())
+  key         String    @unique
+  scope       String    // LOGIN_ACCOUNT, OTP_REQUEST, OTP_VERIFY, FORGOT_PASSWORD, IP_LIMIT
+  attempts    Int       @default(0)
+  windowStart DateTime  @default(now())
+  lockedUntil DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 }
 

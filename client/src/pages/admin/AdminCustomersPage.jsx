@@ -39,21 +39,21 @@ export default function AdminCustomersPage() {
     >
       <div className="space-y-6 font-body">
         {/* Search Bar */}
-        <div className="bg-[#071B3A] p-4 rounded-2xl border border-[#D9E2EF]/15">
+        <div className="bg-white p-4 rounded-2xl border border-[#E2E5E9]">
           <form onSubmit={handleSearchSubmit} className="flex gap-3">
             <div className="relative flex-1">
-              <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8CA8CC]" />
+              <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#555555]" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search customers by devotee name, email, or mobile..."
-                className="w-full bg-[#041329] border border-[#D9E2EF]/20 text-white rounded-xl pl-10 pr-4 py-2 text-xs outline-none focus:border-[#2F6FED]"
+                className="w-full bg-[#F8F9FA] border border-[#E2E5E9] text-[#111111] rounded-xl pl-10 pr-4 py-2 text-[14px] outline-none focus:border-[#2F6FED]"
               />
             </div>
             <button
               type="submit"
-              className="px-4 py-2 bg-[#2F6FED] hover:bg-[#2557c4] text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+              className="px-4 py-2 bg-[#2F6FED] hover:bg-[#2557c4] text-white text-[14px] font-semibold rounded-xl transition-colors cursor-pointer"
             >
               Search
             </button>
@@ -61,11 +61,11 @@ export default function AdminCustomersPage() {
         </div>
 
         {/* Customers Table */}
-        <div className="bg-[#071B3A] border border-[#D9E2EF]/15 rounded-2xl overflow-hidden shadow-xl">
+        <div className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden shadow-xl">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full text-left text-[14px] border-collapse">
               <thead>
-                <tr className="bg-[#041329] text-[#8CA8CC] uppercase font-semibold border-b border-[#D9E2EF]/15">
+                <tr className="bg-[#F8F9FA] text-[#555555] uppercase font-semibold border-b border-[#E2E5E9]">
                   <th className="py-3 px-4">Customer Name</th>
                   <th className="py-3 px-4">Contact Info</th>
                   <th className="py-3 px-4 text-center">Bookings</th>
@@ -74,47 +74,47 @@ export default function AdminCustomersPage() {
                   <th className="py-3 px-4 text-right">Latest Pilgrimage</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/5">
+              <tbody className="divide-y divide-[#E2E5E9]">
                 {customers.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="text-center py-12 text-[#8CA8CC]">
+                    <td colSpan={6} className="text-center py-12 text-[#555555]">
                       {loading ? 'Aggregating customer database...' : 'No customer profiles found in database.'}
                     </td>
                   </tr>
                 ) : (
                   customers.map((c, idx) => (
-                    <tr key={c.email || idx} className="hover:bg-white/5 transition-colors">
+                    <tr key={c.email || idx} className="hover:bg-[#F8F9FA] transition-colors">
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-white">{c.name}</div>
+                        <div className="font-semibold text-[#111111]">{c.name}</div>
                         {c.member && (
-                          <div className="text-[10px] text-[#D9A441] mt-0.5 font-mono">
+                          <div className="text-[13px] text-[#9A6F04] mt-0.5 font-mono">
                             Member #{c.member.membershipReference} ({c.member.membershipType})
                           </div>
                         )}
                       </td>
                       <td className="py-3 px-4">
-                        <div className="text-white flex items-center gap-1.5">
-                          <Phone size={11} className="text-[#8CA8CC]" />
+                        <div className="text-[#111111] flex items-center gap-1.5">
+                          <Phone size={11} className="text-[#555555]" />
                           <span>{c.phone}</span>
                         </div>
-                        <div className="text-[11px] text-[#8CA8CC] flex items-center gap-1.5 mt-0.5">
-                          <Mail size={11} className="text-[#8CA8CC]" />
+                        <div className="text-[13px] text-[#555555] flex items-center gap-1.5 mt-0.5">
+                          <Mail size={11} className="text-[#555555]" />
                           <span className="truncate max-w-[180px]">{c.email}</span>
                         </div>
                       </td>
                       <td className="py-3 px-4 text-center">
-                        <span className="inline-block px-2 py-0.5 rounded-full bg-white/10 text-white font-bold text-xs">
+                        <span className="inline-block px-2 py-0.5 rounded-full bg-[#EFEFF2] text-[#111111] font-bold text-[14px]">
                           {c.totalBookings}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-right font-bold text-emerald-400">
+                      <td className="py-3 px-4 text-right font-bold text-emerald-700">
                         ₹{c.totalSpent.toLocaleString('en-IN')}
                       </td>
                       <td className="py-3 px-4 text-center">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
+                          className={`inline-block px-2 py-0.5 rounded text-[13px] font-bold ${
                             c.status === 'REGISTERED_MEMBER'
-                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                              ? 'bg-amber-500/20 text-amber-700 border border-amber-500/40'
                               : 'bg-[#2F6FED]/20 text-[#2F6FED] border border-[#2F6FED]/40'
                           }`}
                         >
@@ -125,12 +125,12 @@ export default function AdminCustomersPage() {
                         {c.bookings && c.bookings.length > 0 ? (
                           <Link
                             to={`/admin/bookings/${c.bookings[0].id}`}
-                            className="text-[#2F6FED] hover:underline font-mono text-[11px] block"
+                            className="text-[#2F6FED] hover:underline font-mono text-[13px] block"
                           >
                             {c.bookings[0].bookingReference}
                           </Link>
                         ) : (
-                          <span className="text-[#8CA8CC] text-[11px]">Member Only</span>
+                          <span className="text-[#555555] text-[13px]">Member Only</span>
                         )}
                       </td>
                     </tr>

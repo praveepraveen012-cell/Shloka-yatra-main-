@@ -1,3 +1,6 @@
+
+
+
 import { test, describe } from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -13,7 +16,7 @@ describe('UI Cleanup, Legal Pages Simplification & Design Audit Suite', () => {
 
   test('1. Package Booking Section: no double bullet separators in metadata', () => {
     const journeySearchCode = fs.readFileSync(path.join(clientSrc, 'components', 'JourneySearchWidget.jsx'), 'utf8');
-    
+
     // Check that there is no double bullet sequence '•  •' or '• •'
     assert.strictEqual(journeySearchCode.includes('•  •'), false, 'Must not contain double bullet with two spaces');
     assert.strictEqual(journeySearchCode.includes('• •'), false, 'Must not contain double bullet with single space');
@@ -26,7 +29,7 @@ describe('UI Cleanup, Legal Pages Simplification & Design Audit Suite', () => {
 
   test('2. Terms & Conditions Page: "Master" removed from headings and badges, 35 clauses intact', () => {
     const termsCode = fs.readFileSync(path.join(clientSrc, 'pages', 'TermsPage.jsx'), 'utf8');
-    
+
     // Heading must be "Terms & Conditions"
     const normalizedTerms = termsCode.replace(/\r\n/g, '\n');
     assert.ok(normalizedTerms.includes('<h1 className="text-2xl sm:text-4xl md:text-5xl font-heading font-bold text-white mb-4 leading-tight">\n            Terms & Conditions\n          </h1>'), 'Terms heading must be "Terms & Conditions"');

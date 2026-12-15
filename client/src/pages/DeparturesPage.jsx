@@ -35,7 +35,7 @@ export default function DeparturesPage() {
             Official 2027 Departure Batches
           </h1>
           <p className="lead" style={{ color: '#D9E2EF', maxWidth: '64ch' }}>
-            Eight brochure-published departure batches operating between May and August 2027. Four batches are specifically timed to coincide with sacred Full Moon nights at holy Lake Manasarovar and Mount Kailash.
+            Official brochure-published departure batches operating in 2027 across our sacred pilgrimage portfolio: Kailash Mansarovar Parikrama (May–Aug 2027 with 4 Full Moon batches), Dwarakadhish & Somnath Yatra (10–15 Jan 2027), and Kamakhya & Arunachal Yatra (20–28 Feb 2027).
           </p>
         </div>
         <div className="flags" style={{ marginTop: '70px' }} />
@@ -88,11 +88,11 @@ export default function DeparturesPage() {
 
                   <div className="grid grid-cols-2 gap-3 text-xs pt-2 border-t border-slate-100">
                     <div>
-                      <span className="text-slate-500 block">Kathmandu Arrival</span>
+                      <span className="text-slate-500 block">Arrival / Start</span>
                       <strong className="text-slate-800 font-semibold">{formatDate(batch.arrivalDate)}</strong>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">Final Departure</span>
+                      <span className="text-slate-500 block">Departure / End</span>
                       <strong className="text-slate-800 font-semibold">{formatDate(batch.departureDate)}</strong>
                     </div>
                   </div>
@@ -128,11 +128,11 @@ export default function DeparturesPage() {
             >
               <thead>
                 <tr style={{ background: '#071B3A', color: '#FFFFFF', textAlign: 'left' }}>
-                  <th style={{ padding: '16px 20px', fontWeight: 600, fontSize: '0.9rem' }}>Batch</th>
-                  <th style={{ padding: '16px 20px', fontWeight: 600, fontSize: '0.9rem' }}>Kathmandu Arrival</th>
-                  <th style={{ padding: '16px 20px', fontWeight: 600, fontSize: '0.9rem' }}>Final Departure</th>
+                  <th style={{ padding: '16px 20px', fontWeight: 600, fontSize: '0.9rem' }}>Batch & Pilgrimage</th>
+                  <th style={{ padding: '16px 20px', fontWeight: 600, fontSize: '0.9rem' }}>Arrival / Start Date</th>
+                  <th style={{ padding: '16px 20px', fontWeight: 600, fontSize: '0.9rem' }}>Departure / Return Date</th>
                   <th style={{ padding: '16px 20px', fontWeight: 600, fontSize: '0.9rem' }}>Duration</th>
-                  <th style={{ padding: '16px 20px', fontWeight: 600, fontSize: '0.9rem' }}>Full Moon Alignment</th>
+                  <th style={{ padding: '16px 20px', fontWeight: 600, fontSize: '0.9rem' }}>Timing / Alignment</th>
                   <th style={{ padding: '16px 20px', fontWeight: 600, fontSize: '0.9rem' }}>Action</th>
                 </tr>
               </thead>

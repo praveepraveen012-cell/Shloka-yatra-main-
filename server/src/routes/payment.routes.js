@@ -1,88 +1,91 @@
 import { Router } from 'express';
-import crypto from 'crypto';
+import crypto from 'node:crypto';
 import { z } from 'zod';
 import prisma from '../prisma.js';
+import { optionalUserOrMember } from '../middleware/auth.js';
+import { verifyBookingAccessToken } from '../config/jwt.js';
+import { sendBookingNotificationEmails } from '../services/email.service.js';
+import {
+  getPaymentProvider,
+  getGatewayCapabilities,
+  isLiveGatewayConfigured,
+} from '../services/paymentGateway.service.js';
 
 const router = Router();
 
 const createOrderSchema = z.object({
   bookingId: z.string().min(1, 'Booking ID is required'),
-  installmentType: z.enum(['REGISTRATION', 'FIRST_INSTALLMENT', 'FINAL_BALANCE', 'FULL']).default('REGISTRATION'),
+  installmentType: z
+    .enum(['REGISTRATION', 'FIRST_INSTALLMENT', 'FINAL_BALANCE', 'FULL'])
+    .default('REGISTRATION'),
+  idempotencyKey: z.string().max(128).optional(),
+  bookingAccessToken: z.string().optional(),
 });
 
 const verifyPaymentSchema = z
   .object({
     bookingId: z.string().min(1, 'Booking ID is required'),
+    orderId: z.string().min(1).optional(),
     transactionId: z.string().optional(),
-    orderId: z.string().optional(),
     paymentId: z.string().optional(),
-    paymentMethod: z.string().default('SANDBOX_PAYMENT_GATEWAY'),
+    paymentMethod: z.string().default('MOCK_TEST_GATEWAY'),
     method: z.string().optional(),
-    status: z.string().optional(),
     signature: z.string().optional(),
-    razorpay_order_id: z.string().optional(),
-    razorpay_payment_id: z.string().optional(),
-    razorpay_signature: z.string().optional(),
+    simulatedOutcome: z.enum(['SUCCESS', 'FAILED', 'CANCELLED']).optional(),
+    bookingAccessToken: z.string().optional(),
   })
   .transform((data) => ({
     bookingId: data.bookingId,
-    transactionId: data.razorpay_payment_id || data.transactionId || data.paymentId || data.orderId || `TXN-${Date.now()}`,
-    orderId: data.razorpay_order_id || data.orderId || null,
-    paymentMethod: data.method || data.paymentMethod || 'SANDBOX_PAYMENT_GATEWAY',
-    signature: data.razorpay_signature || data.signature || null,
+    orderId: data.orderId || data.transactionId || null,
+    transactionId: data.transactionId || data.paymentId || data.orderId || null,
+    paymentMethod: data.method || data.paymentMethod || 'MOCK_TEST_GATEWAY',
+    signature: data.signature || null,
+    simulatedOutcome: data.simulatedOutcome || 'SUCCESS',
+    bookingAccessToken: data.bookingAccessToken || null,
   }));
 
-// Helper to check if real/live payment gateway credentials are configured
-export function isPaymentGatewayConfigured() {
-  const keyId = process.env.RAZORPAY_KEY_ID || '';
-  const keySecret = process.env.RAZORPAY_KEY_SECRET || '';
-  return Boolean(
-    keyId &&
-    keySecret &&
-    !keyId.toLowerCase().includes('placeholder') &&
-    !keySecret.toLowerCase().includes('placeholder') &&
-    keyId !== 'rzp_test_placeholder_key_id' &&
-    keySecret !== 'rzp_test_placeholder_key_secret'
-  );
+function isAuthorizedForBooking(req, booking, bodyToken = null) {
+  if (req.isAdmin) return { authorized: true };
+  if (req.member) {
+    const isOwner =
+      booking.memberId === req.member.id ||
+      booking.contactEmail.toLowerCase() === req.member.email.toLowerCase();
+    return isOwner
+      ? { authorized: true }
+      : { authorized: false, status: 403, error: 'Access denied: You do not own this booking.' };
+  }
+  const token = req.headers['x-booking-token'] || bodyToken;
+  if (token && verifyBookingAccessToken(String(token), booking)) {
+    return { authorized: true };
+  }
+  return {
+    authorized: false,
+    status: 401,
+    error: 'Authentication or valid booking access token required.',
+  };
 }
 
-function isTestEnvironment() {
-  return (
-    process.env.NODE_ENV === 'test' ||
-    process.env.npm_lifecycle_event === 'test' ||
-    (process.argv[1] && process.argv[1].includes('test'))
-  );
+export function isPaymentGatewayConfigured() {
+  return isLiveGatewayConfigured();
 }
 
 // GET /api/payments/gateway-status
 router.get('/gateway-status', (req, res) => {
-  const isKeyConfigured = isPaymentGatewayConfigured();
-  const onlinePaymentsAvailable = isKeyConfigured && process.env.ENABLE_ONLINE_PAYMENTS !== 'false';
-  const offlinePaymentAvailable = process.env.ENABLE_OFFLINE_TEST_PAYMENT === 'true' || 
-    (process.env.NODE_ENV !== 'production' && process.env.ENABLE_OFFLINE_TEST_PAYMENT !== 'false');
-
-  res.json({
-    onlinePaymentsAvailable,
-    offlinePaymentAvailable,
-    gatewayMode: process.env.PAYMENT_GATEWAY_MODE || 'sandbox',
-    unavailableNotice: onlinePaymentsAvailable 
-      ? null 
-      : 'Online payment is currently unavailable. The payment gateway integration has not yet been configured. Please use the available offline payment option or contact our support team.'
-  });
+  res.json(getGatewayCapabilities());
 });
 
-// POST initialize / create payment order
-router.post('/create-order', async (req, res, next) => {
+// POST /api/payments/create-order
+router.post('/create-order', optionalUserOrMember, async (req, res, next) => {
   try {
-    const isKeyConfigured = isPaymentGatewayConfigured();
-    const onlinePaymentsAvailable = isKeyConfigured && process.env.ENABLE_ONLINE_PAYMENTS !== 'false';
-    if (!onlinePaymentsAvailable && !isTestEnvironment()) {
+    const capabilities = getGatewayCapabilities();
+    if (!capabilities.onlinePaymentsAvailable) {
       return res.status(503).json({
-        error: 'Online payment is currently unavailable. The payment gateway integration has not yet been configured. Please use the available offline payment option or contact our support team.',
+        error: capabilities.unavailableNotice,
       });
     }
 
-    const { bookingId, installmentType } = createOrderSchema.parse(req.body);
+    const { bookingId, installmentType, idempotencyKey, bookingAccessToken } =
+      createOrderSchema.parse(req.body);
 
     const booking = await prisma.booking.findUnique({
       where: { id: bookingId },
@@ -95,6 +98,11 @@ router.post('/create-order', async (req, res, next) => {
 
     if (!booking) {
       return res.status(404).json({ error: 'Booking not found' });
+    }
+
+    const authCheck = isAuthorizedForBooking(req, booking, bookingAccessToken);
+    if (!authCheck.authorized) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
     }
 
     if (booking.status === 'CANCELLED') {
@@ -108,28 +116,84 @@ router.post('/create-order', async (req, res, next) => {
       return res.status(400).json({ error: 'This booking is already fully paid.' });
     }
 
-    // Determine amount to charge based on installment
+    // Authoritative backend payable amount calculation (never trust frontend amounts)
     let amountToCharge = 0;
-    const registrationDepositPerPerson = booking.passportType === 'INDIAN' ? 25000 : 25000; // in INR
+    const registrationDepositPerPerson = 25000;
     const totalRegistrationDeposit = registrationDepositPerPerson * booking.totalTravellers;
 
     if (installmentType === 'REGISTRATION') {
       amountToCharge = Math.min(totalRegistrationDeposit, remainingBalance);
     } else if (installmentType === 'FIRST_INSTALLMENT') {
-      // 50% of total package cost (credited with registration deposit)
       const halfPackage = Math.round(booking.totalAmount * 0.5);
       amountToCharge = Math.min(Math.max(0, halfPackage - totalPaidSoFar), remainingBalance);
     } else if (installmentType === 'FINAL_BALANCE' || installmentType === 'FULL') {
       amountToCharge = remainingBalance;
     }
 
-    const isSandbox = (process.env.PAYMENT_GATEWAY_MODE || 'sandbox') === 'sandbox';
+    if (amountToCharge <= 0) {
+      return res.status(400).json({ error: 'Calculated payable amount must be greater than zero.' });
+    }
 
-    const generatedOrderId = `ORD_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
+    // Idempotency check: reuse existing PENDING order if same idempotencyKey provided
+    if (idempotencyKey) {
+      const existingPending = await prisma.payment.findUnique({
+        where: { transactionId: idempotencyKey },
+      });
+      if (existingPending && existingPending.bookingId === booking.id && existingPending.status === 'PENDING') {
+        return res.json({
+          order: {
+            orderId: existingPending.transactionId,
+            gatewayOrderId: existingPending.transactionId,
+            bookingId: booking.id,
+            bookingReference: booking.bookingReference,
+            amount: existingPending.amount,
+            currency: existingPending.currency,
+            installmentType: existingPending.installmentType,
+            totalAmount: booking.totalAmount,
+            totalPaidSoFar,
+            remainingAfterPayment: Math.max(0, remainingBalance - existingPending.amount),
+            isMockTest: capabilities.isMockTestMode,
+            provider: existingPending.paymentMethod,
+          },
+        });
+      }
+    }
+
+    const provider = getPaymentProvider();
+    const providerOrder = await provider.createOrder({
+      booking,
+      amount: amountToCharge,
+      currency: booking.currency,
+      installmentType,
+    });
+
+    const orderTxId = idempotencyKey || providerOrder.orderId;
+
+    // Persist authoritative PENDING order record in the payment ledger
+    await prisma.payment.create({
+      data: {
+        bookingId: booking.id,
+        division: booking.division || 'KAILASH',
+        transactionId: orderTxId,
+        installmentType,
+        paymentMethod: provider.providerName,
+        paymentMode: provider.isMock ? 'MOCK_TEST' : 'GATEWAY',
+        amount: amountToCharge,
+        currency: booking.currency || 'INR',
+        status: 'PENDING',
+        webhookVerified: false,
+        gatewayResponse: JSON.stringify({
+          createdAt: new Date().toISOString(),
+          isMockTest: provider.isMock,
+          provider: provider.providerName,
+          label: provider.isMock ? 'TEST_ORDER_NOT_GENUINE_GATEWAY' : 'GATEWAY_ORDER',
+        }),
+      },
+    });
 
     const orderPayload = {
-      orderId: generatedOrderId,
-      gatewayOrderId: generatedOrderId,
+      orderId: orderTxId,
+      gatewayOrderId: orderTxId,
       bookingId: booking.id,
       bookingReference: booking.bookingReference,
       amount: amountToCharge,
@@ -138,11 +202,10 @@ router.post('/create-order', async (req, res, next) => {
       totalAmount: booking.totalAmount,
       totalPaidSoFar,
       remainingAfterPayment: Math.max(0, remainingBalance - amountToCharge),
-      isSandbox,
-      gatewayKey: isSandbox ? 'rzp_test_sandbox_mode' : process.env.RAZORPAY_KEY_ID,
-      environmentNotice: isSandbox
-        ? 'SANDBOX TEST ENVIRONMENT: Secure simulated payment transaction. Test cards and UPI IDs supported.'
-        : 'PRODUCTION SECURE GATEWAY: 256-bit SSL encrypted transaction.',
+      isMockTest: provider.isMock,
+      isSandbox: provider.isMock,
+      provider: provider.providerName,
+      environmentNotice: providerOrder.environmentNotice,
     };
 
     res.json({ order: orderPayload });
@@ -151,18 +214,24 @@ router.post('/create-order', async (req, res, next) => {
   }
 });
 
-// POST verify payment and authoritatively update booking & payment records
-router.post('/verify', async (req, res, next) => {
+// POST /api/payments/verify
+router.post('/verify', optionalUserOrMember, async (req, res, next) => {
   try {
-    const isKeyConfigured = isPaymentGatewayConfigured();
-    const onlinePaymentsAvailable = isKeyConfigured && process.env.ENABLE_ONLINE_PAYMENTS !== 'false';
-    if (!onlinePaymentsAvailable && !isTestEnvironment()) {
+    const capabilities = getGatewayCapabilities();
+    if (!capabilities.onlinePaymentsAvailable) {
       return res.status(503).json({
-        error: 'Online payment is currently unavailable. The payment gateway integration has not yet been configured. Please use the available offline payment option or contact our support team.',
+        error: capabilities.unavailableNotice,
       });
     }
 
-    const { bookingId, transactionId, orderId, paymentMethod, signature } = verifyPaymentSchema.parse(req.body);
+    const {
+      bookingId,
+      orderId,
+      transactionId,
+      signature,
+      simulatedOutcome,
+      bookingAccessToken,
+    } = verifyPaymentSchema.parse(req.body);
 
     const booking = await prisma.booking.findUnique({
       where: { id: bookingId },
@@ -177,97 +246,137 @@ router.post('/verify', async (req, res, next) => {
       return res.status(404).json({ error: 'Booking not found' });
     }
 
-    const isSandbox = (process.env.PAYMENT_GATEWAY_MODE || 'sandbox') === 'sandbox';
-
-    if (!transactionId || transactionId.trim().length < 5) {
-      return res.status(400).json({ error: 'Invalid payment transaction reference from gateway' });
+    const authCheck = isAuthorizedForBooking(req, booking, bookingAccessToken);
+    if (!authCheck.authorized) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
     }
 
-    // Cryptographic Signature Verification in Live Mode
-    if (!isSandbox) {
-      const secret = process.env.RAZORPAY_KEY_SECRET;
-      if (!secret || secret.includes('placeholder')) {
-        return res.status(500).json({ error: 'Production payment gateway secret is not properly configured.' });
-      }
-      if (!signature || !orderId) {
-        return res.status(400).json({
-          error: 'Cryptographic signature and gateway order ID are mandatory in production payment verification.',
-        });
-      }
-      const generatedSignature = crypto
-        .createHmac('sha256', secret)
-        .update(`${orderId}|${transactionId}`)
-        .digest('hex');
-
-      if (generatedSignature !== signature) {
-        return res.status(400).json({ error: 'Payment signature verification failed. Fraudulent transaction rejected.' });
-      }
+    if (booking.status === 'CANCELLED') {
+      return res.status(400).json({ error: 'Cannot verify payment for a cancelled booking.' });
     }
 
-    // Check for replay attack or duplicate transaction ID (with idempotent handling for verified re-requests)
-    const existingTx = await prisma.payment.findUnique({ where: { transactionId } });
-    if (existingTx) {
-      if (existingTx.bookingId === booking.id && existingTx.status === 'SUCCESS') {
-        return res.json({
-          message: 'Payment already verified and recorded',
-          payment: existingTx,
-          booking,
-          receipt: {
-            receiptNumber: existingTx.receiptNumber,
-            bookingReference: booking.bookingReference,
-            contactName: booking.contactName,
-            contactEmail: booking.contactEmail,
-            amountPaid: existingTx.amount,
-            currency: booking.currency,
-            status: 'SUCCESS',
-            date: existingTx.createdAt,
-          },
-        });
-      }
-      return res.status(400).json({ error: 'Transaction ID already recorded in system' });
+    const lookupOrderId = orderId || transactionId;
+    if (!lookupOrderId) {
+      return res.status(400).json({ error: 'Server-issued orderId is required for payment verification.' });
+    }
+
+    // Look up the authoritative server-created order in the payment ledger
+    const storedOrder = await prisma.payment.findUnique({
+      where: { transactionId: lookupOrderId },
+    });
+
+    if (!storedOrder || storedOrder.bookingId !== booking.id) {
+      return res.status(400).json({
+        error: 'Invalid or unknown payment order reference for this booking.',
+      });
+    }
+
+    // Idempotent handling if already SUCCESS
+    if (storedOrder.status === 'SUCCESS') {
+      return res.json({
+        message: 'Payment already verified and recorded',
+        payment: storedOrder,
+        booking,
+        receipt: {
+          receiptNumber: storedOrder.receiptNumber,
+          bookingReference: booking.bookingReference,
+          contactName: booking.contactName,
+          contactEmail: booking.contactEmail,
+          amountPaid: storedOrder.amount,
+          currency: booking.currency,
+          status: 'SUCCESS',
+          isMockTest: storedOrder.paymentMode === 'MOCK_TEST',
+          date: storedOrder.createdAt,
+        },
+      });
+    }
+
+    // Prevent invalid state transitions from terminal failure/cancellation states
+    if (storedOrder.status !== 'PENDING') {
+      return res.status(400).json({
+        error: `Invalid payment state transition: order is already ${storedOrder.status}.`,
+      });
+    }
+
+    const provider = getPaymentProvider();
+    const verification = await provider.verifyPayment({
+      booking,
+      storedOrder,
+      transactionId,
+      signature,
+      requestedOutcome: simulatedOutcome,
+    });
+
+    // Handle FAILED or CANCELLED payment outcomes cleanly without confirming booking
+    if (!verification.verified) {
+      const terminalStatus = verification.outcome === 'CANCELLED' ? 'CANCELLED' : 'FAILED';
+      const failedPayment = await prisma.payment.update({
+        where: { id: storedOrder.id },
+        data: {
+          status: terminalStatus,
+          webhookVerified: false,
+          gatewayResponse: JSON.stringify(verification.metadata),
+        },
+      });
+
+      await prisma.auditLog.create({
+        data: {
+          userEmail: booking.contactEmail,
+          action: `PAYMENT_${terminalStatus}`,
+          entity: 'PAYMENT',
+          entityId: failedPayment.id,
+          details: JSON.stringify({
+            orderId: lookupOrderId,
+            outcome: terminalStatus,
+            isMockTest: verification.isMockTest,
+          }),
+          ipAddress: req.ip,
+        },
+      });
+
+      return res.status(400).json({
+        error: `Payment ${terminalStatus.toLowerCase()}. Booking remains unpaid.`,
+        payment: failedPayment,
+      });
     }
 
     const totalPaidBefore = booking.payments.reduce((sum, p) => sum + p.amount, 0);
     const balanceRemaining = Math.max(0, booking.totalAmount - totalPaidBefore);
+    const paymentAmount = Math.min(verification.authoritativeAmount, balanceRemaining);
 
-    // Calculate installment amount (if balance remains, pay balance or registration amount)
-    const depositTotal = 25000 * booking.totalTravellers;
-    let paymentAmount = totalPaidBefore === 0 ? depositTotal : balanceRemaining;
-    if (paymentAmount > balanceRemaining) paymentAmount = balanceRemaining;
-    if (paymentAmount <= 0) paymentAmount = balanceRemaining;
+    if (paymentAmount <= 0) {
+      return res.status(400).json({ error: 'Booking has no remaining payable balance.' });
+    }
 
     const newTotalPaid = totalPaidBefore + paymentAmount;
     const isNowFullyPaid = newTotalPaid >= booking.totalAmount;
-
-    const receiptNumber = `REC-2027-${Math.floor(10000 + Math.random() * 90000)}`;
+    const receiptPrefix = verification.isMockTest ? 'TEST-REC-2027' : 'REC-2027';
+    const receiptNumber = `${receiptPrefix}-${crypto.randomInt(10000, 99999)}`;
 
     const updated = await prisma.$transaction(async (tx) => {
-      // 1. Create Payment record
-      const payment = await tx.payment.create({
+      const payment = await tx.payment.update({
+        where: { id: storedOrder.id },
         data: {
-          bookingId: booking.id,
-          transactionId: transactionId || `TXN_${Date.now()}`,
-          installmentType: isNowFullyPaid ? 'FULL' : totalPaidBefore === 0 ? 'REGISTRATION' : 'FINAL_BALANCE',
+          installmentType: isNowFullyPaid
+            ? 'FULL'
+            : totalPaidBefore === 0
+            ? 'REGISTRATION'
+            : storedOrder.installmentType,
           receiptNumber,
-          paymentMethod: isSandbox ? 'SANDBOX_SIMULATED_GATEWAY' : paymentMethod,
+          paymentMethod: verification.provider,
+          paymentMode: verification.isMockTest ? 'MOCK_TEST' : 'GATEWAY',
           amount: paymentAmount,
-          currency: booking.currency,
           status: 'SUCCESS',
-          webhookVerified: true,
-          gatewayResponse: JSON.stringify({
-            verifiedAt: new Date().toISOString(),
-            isSandbox,
-            signatureProvided: !!signature,
-          }),
+          webhookVerified: !verification.isMockTest,
+          gatewayResponse: JSON.stringify(verification.metadata),
         },
       });
 
-      // 2. Update Booking payment status and transition overall status to CONFIRMED
       const updatedBooking = await tx.booking.update({
         where: { id: booking.id },
         data: {
           paymentStatus: isNowFullyPaid ? 'PAID' : 'PARTIALLY_PAID',
-          status: 'CONFIRMED', // Advance payment authoritatively confirms the booking
+          status: 'CONFIRMED',
         },
         include: {
           departure: true,
@@ -277,13 +386,12 @@ router.post('/verify', async (req, res, next) => {
         },
       });
 
-      // 3. Ensure departure batch seat inventory is updated and locked
       const departure = await tx.departure.findUnique({ where: { id: booking.departureId } });
       if (departure) {
         const activeTravellersCount = await tx.booking.aggregate({
           where: {
             departureId: departure.id,
-            status: { in: ['CONFIRMED', 'PENDING'] },
+            status: { in: ['CONFIRMED', 'PENDING', 'PENDING_CONFIRMATION'] },
           },
           _sum: { totalTravellers: true },
         });
@@ -303,19 +411,18 @@ router.post('/verify', async (req, res, next) => {
         });
       }
 
-      // 4. Log audit entry
       await tx.auditLog.create({
         data: {
           userEmail: booking.contactEmail,
-          action: 'PAYMENT_VERIFIED',
+          action: verification.isMockTest ? 'MOCK_TEST_PAYMENT_VERIFIED' : 'PAYMENT_VERIFIED',
           entity: 'PAYMENT',
           entityId: payment.id,
           details: JSON.stringify({
-            transactionId,
+            orderId: lookupOrderId,
             receiptNumber,
             amount: paymentAmount,
             isNowFullyPaid,
-            bookingStatus: 'CONFIRMED',
+            isMockTest: verification.isMockTest,
           }),
           ipAddress: req.ip,
         },
@@ -324,8 +431,15 @@ router.post('/verify', async (req, res, next) => {
       return { payment, booking: updatedBooking };
     });
 
+    await sendBookingNotificationEmails(updated.booking.id, {
+      eventType: 'PAYMENT_UPDATED',
+      eventKey: updated.payment.id,
+    }).catch(() => {});
+
     res.json({
-      message: 'Payment verified and credited successfully',
+      message: verification.isMockTest
+        ? 'Mock TEST payment recorded (not a genuine live gateway transaction)'
+        : 'Payment verified and credited successfully',
       payment: updated.payment,
       booking: updated.booking,
       receipt: {
@@ -340,6 +454,7 @@ router.post('/verify', async (req, res, next) => {
         totalPaidToDate: newTotalPaid,
         outstandingBalance: Math.max(0, booking.totalAmount - newTotalPaid),
         status: 'SUCCESS',
+        isMockTest: verification.isMockTest,
         date: new Date().toISOString(),
       },
     });
@@ -348,80 +463,16 @@ router.post('/verify', async (req, res, next) => {
   }
 });
 
-// POST Webhook handler for asynchronous gateway notifications
+// POST /api/payments/webhook — fails closed until a live payment gateway adapter is configured
 router.post('/webhook', async (req, res) => {
-  try {
-    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET;
-    const signature = req.headers['x-razorpay-signature'];
-
-    if (signature && webhookSecret && webhookSecret !== 'rzp_test_placeholder_key_secret') {
-      const expectedSignature = crypto
-        .createHmac('sha256', webhookSecret)
-        .update(JSON.stringify(req.body))
-        .digest('hex');
-
-      if (signature !== expectedSignature) {
-        console.warn('Payment webhook signature mismatch rejected');
-        return res.status(400).json({ error: 'Invalid webhook signature' });
-      }
-    }
-
-    const event = req.body?.event;
-    const payload = req.body?.payload;
-
-    if (event === 'payment.captured' || event === 'order.paid') {
-      const paymentEntity = payload?.payment?.entity;
-      const txnId = paymentEntity?.id || `WH_TXN_${Date.now()}`;
-      const amount = paymentEntity ? Math.round(paymentEntity.amount / 100) : 0;
-      const bookingRef = paymentEntity?.notes?.bookingReference;
-
-      if (bookingRef) {
-        const booking = await prisma.booking.findUnique({
-          where: { bookingReference: bookingRef },
-          include: { payments: true },
-        });
-
-        if (booking) {
-          const alreadyRecorded = await prisma.payment.findUnique({
-            where: { transactionId: txnId },
-          });
-
-          if (!alreadyRecorded) {
-            const receiptNumber = `REC-2027-${Math.floor(10000 + Math.random() * 90000)}`;
-            await prisma.$transaction(async (tx) => {
-              await tx.payment.create({
-                data: {
-                  bookingId: booking.id,
-                  transactionId: txnId,
-                  installmentType: 'REGISTRATION',
-                  receiptNumber,
-                  paymentMethod: 'RAZORPAY_WEBHOOK',
-                  amount: amount || 25000 * booking.totalTravellers,
-                  currency: booking.currency,
-                  status: 'SUCCESS',
-                  webhookVerified: true,
-                  gatewayResponse: JSON.stringify(paymentEntity),
-                },
-              });
-
-              await tx.booking.update({
-                where: { id: booking.id },
-                data: {
-                  status: 'CONFIRMED',
-                  paymentStatus: 'PAID',
-                },
-              });
-            });
-          }
-        }
-      }
-    }
-
-    res.status(200).json({ status: 'ok', received: true });
-  } catch (err) {
-    console.error('Webhook error:', err);
-    res.status(400).json({ error: 'Webhook processing error', details: err.message });
+  const provider = getPaymentProvider();
+  const check = provider.verifyWebhookSignature(req);
+  if (!check.valid) {
+    return res.status(provider.isMock ? 403 : 503).json({
+      error: check.reason || 'Webhook signature verification failed or gateway is not configured.',
+    });
   }
+  return res.status(503).json({ error: 'Live payment gateway webhook handler not yet configured.' });
 });
 
 export default router;

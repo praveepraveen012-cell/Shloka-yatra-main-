@@ -26,10 +26,35 @@ export default function RiskDeclarationModal({
   const [currentPage, setCurrentPage] = useState(1);
   const totalPages = 5;
 
-  // 5 Page Initials
-  const [pageInitials, setPageInitials] = useState(
-    initialData?.pageInitials || ['', '', '', '', '']
-  );
+  // Independent per-page agreement state (each page 1..5 starts unchecked)
+  const [pageAgreements, setPageAgreements] = useState(() => ({
+    1: Boolean(initialData?.pageAgreements?.[1] || initialData?.pageAgreements?.['1']),
+    2: Boolean(initialData?.pageAgreements?.[2] || initialData?.pageAgreements?.['2']),
+    3: Boolean(initialData?.pageAgreements?.[3] || initialData?.pageAgreements?.['3']),
+    4: Boolean(initialData?.pageAgreements?.[4] || initialData?.pageAgreements?.['4']),
+    5: Boolean(initialData?.pageAgreements?.[5] || initialData?.pageAgreements?.['5']),
+  }));
+  const [pageAgreedAt, setPageAgreedAt] = useState(initialData?.pageAgreedAt || {});
+
+  const handlePageAgreementChange = (pageNum, checked) => {
+    if (readOnly) return;
+    setPageAgreements((prev) => ({
+      ...prev,
+      [pageNum]: checked,
+    }));
+    setPageAgreedAt((prev) => {
+      const next = { ...prev };
+      if (checked) {
+        next[pageNum] = new Date().toISOString();
+      } else {
+        delete next[pageNum];
+      }
+      return next;
+    });
+  };
+
+  const agreedPagesCount = [1, 2, 3, 4, 5].filter((p) => pageAgreements[p] === true).length;
+  const allPagesAgreed = agreedPagesCount === 5;
 
   // 8 Direct Acknowledgements (Section 8)
   const [acknowledgements, setAcknowledgements] = useState(
@@ -63,12 +88,6 @@ export default function RiskDeclarationModal({
 
   const [errorMsg, setErrorMsg] = useState('');
 
-  const handleInitialChange = (pageIndex, val) => {
-    const updated = [...pageInitials];
-    updated[pageIndex] = val.toUpperCase().slice(0, 5);
-    setPageInitials(updated);
-  };
-
   const handleAckToggle = (key) => {
     if (readOnly) return;
     setAcknowledgements((prev) => ({
@@ -78,11 +97,11 @@ export default function RiskDeclarationModal({
   };
 
   const handleConfirmSignature = () => {
-    // 1. Validate all 5 initials
-    for (let i = 0; i < 5; i++) {
-      if (!pageInitials[i] || !pageInitials[i].trim()) {
-        setErrorMsg(`Please enter your participant initials on Page ${i + 1} before proceeding.`);
-        setCurrentPage(i + 1);
+    // 1. Validate independent agreement for all 5 pages
+    for (let p = 1; p <= 5; p++) {
+      if (!pageAgreements[p]) {
+        setErrorMsg(`Please read and agree to Page ${p} before confirming.`);
+        setCurrentPage(p);
         return;
       }
     }
@@ -112,7 +131,14 @@ export default function RiskDeclarationModal({
     const signedData = {
       documentRef: SYPL_RISK_DOCUMENT.documentRef,
       version: SYPL_RISK_DOCUMENT.version,
-      pageInitials,
+      pageAgreements: {
+        1: Boolean(pageAgreements[1]),
+        2: Boolean(pageAgreements[2]),
+        3: Boolean(pageAgreements[3]),
+        4: Boolean(pageAgreements[4]),
+        5: Boolean(pageAgreements[5]),
+      },
+      pageAgreedAt,
       acknowledgements,
       signerName: signerName.trim(),
       signerRelationship,
@@ -144,9 +170,6 @@ export default function RiskDeclarationModal({
                 <span className="text-[11px] font-bold tracking-wider px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
                   {SYPL_RISK_DOCUMENT.documentRef}
                 </span>
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-500/20 text-blue-200">
-                  {SYPL_RISK_DOCUMENT.version}
-                </span>
               </div>
               <h2 className="text-base sm:text-lg font-bold font-heading text-white mt-0.5 leading-tight">
                 Participant Declaration & Limited Indemnity Agreement
@@ -172,12 +195,12 @@ export default function RiskDeclarationModal({
           </div>
         </div>
 
-        {/* Draft Notice Banner */}
+        {/* Declaration Guidance Banner */}
         <div className="bg-amber-50 border-b border-amber-200 px-5 py-2 text-xs text-amber-900 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <AlertTriangle size={15} className="text-amber-600 shrink-0" />
             <span>
-              <strong>Draft Version 1.0 (23 Nov 2026):</strong> Review and initial all 5 pages. All 24 statutory clauses preserved.
+              <strong>Participant Declaration:</strong> Please read and agree to all 5 declaration pages individually before confirming ({agreedPagesCount}/5 agreed).
             </span>
           </div>
           <span className="text-[11px] text-amber-700 font-medium">Page {currentPage} of {totalPages}</span>
@@ -187,25 +210,23 @@ export default function RiskDeclarationModal({
         <div className="bg-slate-100 px-5 py-2.5 border-b border-slate-200 flex items-center justify-between shrink-0 overflow-x-auto gap-2">
           <div className="flex items-center gap-1.5 sm:gap-2">
             {[1, 2, 3, 4, 5].map((pageNum) => {
-              const isDone = Boolean(pageInitials[pageNum - 1]?.trim());
+              const isAgreed = Boolean(pageAgreements[pageNum]);
               const isCurrent = currentPage === pageNum;
               return (
                 <button
                   key={pageNum}
+                  type="button"
                   onClick={() => setCurrentPage(pageNum)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
                     isCurrent
                       ? 'bg-[#071B3A] text-white shadow-sm'
-                      : isDone
+                      : isAgreed
                       ? 'bg-emerald-50 text-emerald-800 border border-emerald-300'
-                      : 'bg-white text-slate-600 border border-slate-300 hover:bg-slate-50'
+                      : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50'
                   }`}
                 >
-                  {isDone && <CheckCircle size={12} className="text-emerald-600" />}
+                  {isAgreed && <CheckCircle size={12} className="text-emerald-600" />}
                   <span>Page {pageNum}</span>
-                  {pageInitials[pageNum - 1] && (
-                    <span className="text-[10px] opacity-75 font-mono">({pageInitials[pageNum - 1]})</span>
-                  )}
                 </button>
               );
             })}
@@ -358,7 +379,7 @@ export default function RiskDeclarationModal({
                   </h4>
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  By executing this section, I solemnly declare that I have read all 5 pages and 24 clauses, have initialed each page, have acknowledged Section 8, and freely enter into this agreement with Shloka Yatra Private Limited.
+                  By executing this section, I solemnly declare that I have read all 5 pages and 24 clauses, have acknowledged Section 8, and freely enter into this agreement with Shloka Yatra Private Limited.
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -440,29 +461,31 @@ export default function RiskDeclarationModal({
             </div>
           )}
 
-          {/* Current Page Initials Box */}
-          <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <span className="text-xs font-bold text-amber-900 block">
-                Page {currentPage} Participant Initials Requirement *
+          {/* Independent Per-Page Agreement Checkbox */}
+          <label
+            key={`page-agreement-${currentPage}`}
+            className={`p-4 rounded-xl border flex items-start gap-3 cursor-pointer transition-colors ${
+              pageAgreements[currentPage]
+                ? 'bg-emerald-50 border-emerald-300'
+                : 'bg-amber-50 border-amber-300'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={Boolean(pageAgreements[currentPage])}
+              onChange={(e) => handlePageAgreementChange(currentPage, e.target.checked)}
+              disabled={readOnly}
+              className="mt-0.5 w-4 h-4 accent-[#071B3A] shrink-0"
+            />
+            <div className="text-xs sm:text-sm text-[#071B3A] leading-relaxed">
+              <span className="font-bold block">
+                Page {currentPage} of {totalPages}: I have read and agree to this declaration.
               </span>
-              <span className="text-[11px] text-amber-700">
-                Per Section 3.4 of the official document, each page must be initialed by the participant.
+              <span className="text-[11px] text-slate-600 block mt-0.5">
+                You must agree to all 5 declaration pages before confirming ({agreedPagesCount} of 5 pages agreed).
               </span>
             </div>
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-bold text-slate-700">Initials:</label>
-              <input
-                type="text"
-                value={pageInitials[currentPage - 1] || ''}
-                onChange={(e) => handleInitialChange(currentPage - 1, e.target.value)}
-                disabled={readOnly}
-                placeholder="e.g. RS"
-                maxLength={5}
-                className="w-20 px-3 py-1.5 rounded-lg border border-amber-400 bg-white text-center font-mono font-bold text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 uppercase"
-              />
-            </div>
-          </div>
+          </label>
         </div>
 
         {/* Error notification if any */}
@@ -477,6 +500,7 @@ export default function RiskDeclarationModal({
         <div className="bg-slate-100 px-5 py-3.5 border-t border-slate-200 flex flex-col-reverse sm:flex-row items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <button
+              type="button"
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               disabled={currentPage === 1}
               className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 font-semibold text-xs disabled:opacity-40 hover:bg-white transition-colors"
@@ -484,6 +508,7 @@ export default function RiskDeclarationModal({
               Previous Page
             </button>
             <button
+              type="button"
               onClick={() => setCurrentPage((p) => Math.min(5, p + 1))}
               disabled={currentPage === 5}
               className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 font-semibold text-xs disabled:opacity-40 hover:bg-white transition-colors"
@@ -494,10 +519,12 @@ export default function RiskDeclarationModal({
 
           {!readOnly && (
             <button
+              type="button"
               onClick={handleConfirmSignature}
-              className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#071B3A] hover:bg-slate-900 text-amber-300 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition-all border border-amber-500/50"
+              disabled={!allPagesAgreed}
+              className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#071B3A] hover:bg-slate-900 disabled:bg-slate-300 disabled:text-slate-500 disabled:border-slate-300 disabled:cursor-not-allowed text-amber-300 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition-all border border-amber-500/50 cursor-pointer"
             >
-              <CheckCircle size={16} className="text-amber-400" />
+              <CheckCircle size={16} className={allPagesAgreed ? 'text-amber-400' : 'text-slate-500'} />
               <span>Confirm & Complete Risk Declaration</span>
             </button>
           )}

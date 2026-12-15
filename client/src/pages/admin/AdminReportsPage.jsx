@@ -20,7 +20,7 @@ export default function AdminReportsPage() {
       icon: Users,
       type: 'yatris',
       filename: 'shloka-yatris-manifest.csv',
-      color: 'text-[#D9A441]',
+      color: 'text-[#9A6F04]',
       bg: 'bg-[#D9A441]/15',
     },
     {
@@ -29,7 +29,7 @@ export default function AdminReportsPage() {
       icon: FileSpreadsheet,
       type: 'payments',
       filename: 'shloka-financial-ledger.csv',
-      color: 'text-emerald-400',
+      color: 'text-emerald-700',
       bg: 'bg-emerald-500/15',
     },
     {
@@ -37,16 +37,18 @@ export default function AdminReportsPage() {
       description: 'Export of verified devotee community members, preferred 2027 batches, packages, and contact numbers.',
       icon: ShieldCheck,
       type: 'members',
-      url: '/api/admin/members/export/csv',
       filename: 'shloka-members-directory.csv',
-      color: 'text-cyan-400',
+      color: 'text-cyan-700',
       bg: 'bg-cyan-500/15',
     },
   ];
 
-  const handleDownload = (report) => {
-    const url = report.url || api.getAdminReportCsvUrl(report.type);
-    window.open(url, '_blank');
+  const handleDownload = async (report) => {
+    try {
+      await api.downloadAdminCsv(report.type, 'KAILASH', report.filename);
+    } catch (err) {
+      alert('Failed to download CSV: ' + err.message);
+    }
   };
 
   return (
@@ -61,23 +63,23 @@ export default function AdminReportsPage() {
             return (
               <div
                 key={r.title}
-                className="bg-[#071B3A] border border-[#D9E2EF]/15 rounded-2xl p-6 flex flex-col justify-between space-y-4 hover:border-[#D9E2EF]/30 transition-colors shadow-lg"
+                className="bg-white border border-[#E2E5E9] rounded-2xl p-6 flex flex-col justify-between space-y-4 hover:border-[#E2E5E9] transition-colors shadow-lg"
               >
                 <div className="flex items-start gap-4">
                   <div className={`w-12 h-12 rounded-xl ${r.bg} ${r.color} flex items-center justify-center shrink-0`}>
                     <Icon size={24} />
                   </div>
                   <div>
-                    <h3 className="font-heading font-bold text-base text-white">{r.title}</h3>
-                    <p className="text-xs text-[#8CA8CC] mt-1 leading-relaxed">{r.description}</p>
+                    <h3 className="font-heading font-bold text-base text-[#111111]">{r.title}</h3>
+                    <p className="text-[14px] text-[#555555] mt-1 leading-relaxed">{r.description}</p>
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-white/5 flex items-center justify-between">
-                  <span className="text-[11px] text-[#8CA8CC] font-mono">{r.filename}</span>
+                <div className="pt-3 border-t border-[#E2E5E9] flex items-center justify-between">
+                  <span className="text-[13px] text-[#555555] font-mono">{r.filename}</span>
                   <button
                     onClick={() => handleDownload(r)}
-                    className="px-4 py-2 bg-[#2F6FED] hover:bg-[#2557c4] text-white text-xs font-semibold rounded-xl flex items-center gap-2 transition-colors cursor-pointer shadow-md"
+                    className="px-4 py-2 bg-[#2F6FED] hover:bg-[#2557c4] text-white text-[14px] font-semibold rounded-xl flex items-center gap-2 transition-colors cursor-pointer shadow-md"
                   >
                     <Download size={14} />
                     <span>Download CSV</span>
